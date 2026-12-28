@@ -1026,6 +1026,128 @@ fn summarize_all_levels_matches_summarize_level() {
     assert_eq!(all_pop, expected_pop);
 }
 
+#[test]
+fn sentence_order_puzzle_and_adaptive_angle() {
+    use kanji_core::{build_sentence_order_puzzle, pick_recall_angle, AdaptiveProfile, RecallAngle};
+
+    let (manifest, items) = load_all_items();
+    let now = Utc::now();
+
+    // Verify >=90% of all 352 grammar items yield valid, non-trivial, lossless puzzles.
+    let mut g_total = 0usize;
+    let mut g_ok = 0usize;
+    for g in items.values().filter(|it| it.kind == ItemKind::Grammar) {
+        g_total += 1;
+        let sent = &g.sentences[0];
+        if let Some(p) = build_sentence_order_puzzle(sent, g.id.raw() as u64) {
+            assert!(
+                (3..=4).contains(&p.scrambled_chunks.len()),
+                "grammar {} produced {} chunks",
+                g.literal,
+                p.scrambled_chunks.len()
+            );
+            assert_eq!(p.full_expected_sentence(), sent.jp_text);
+            assert!(
+                p.scrambled_chunks.iter().all(|c| !c.ends_with('。')),
+                "grammar {} leaked trailing period into chip: {:?}",
+                g.literal,
+                p.scrambled_chunks
+            );
+            let identity: Vec<usize> = (0..p.scrambled_chunks.len()).collect();
+            assert!(
+                !p.matches_order(&identity),
+                "grammar {} puzzle started already solved: {:?}",
+                g.literal,
+                p.scrambled_chunks
+            );
+            assert!(!p.matches_order(&[0]));
+            assert!(p.star_index < p.scrambled_chunks.len());
+            g_ok += 1;
+        }
+    }
+    let ratio = g_ok as f64 / g_total.max(1) as f64;
+    assert!(
+        ratio >= 0.90,
+        "expected >=90% grammar puzzle coverage, got {g_ok}/{g_total} ({:.1}%)",
+        ratio * 100.0
+    );
+
+    // Spot-checkKanji & Vocab real Tatoeba sentences produce lossless non-trivial puzzles.
+    let mut kv_ok = 0usize;
+    for it in items.values().filter(|it| matches!(it.kind, ItemKind::Kanji | ItemKind::Vocab)) {
+        if let Some(sent) = it.sentences.iter().find(|s| !s.is_compound_fallback) {
+            if let Some(p) = build_sentence_order_puzzle(sent, it.id.raw() as u64) {
+                assert_eq!(p.full_expected_sentence(), sent.jp_text);
+                let identity: Vec<usize> = (0..p.scrambled_chunks.len()).collect();
+                assert!(!p.matches_order(&identity));
+                kv_ok += 1;
+                if kv_ok >= 40 {
+                    break;
+                }
+            }
+        }
+    }
+    assert_eq!(kv_ok, 40, "expected >=40 valid Kanji/Vocab sentence-order puzzles");
+
+    // Verify exact order validation works cleanly (including duplicate chip tolerance).
+    let sample_g = items
+        .values()
+        .find(|it| it.kind == ItemKind::Grammar)
+        .unwrap();
+    let sample_sent = &sample_g.sentences[0];
+    let puzzle = build_sentence_order_puzzle(sample_sent, 7).expect("sample puzzle");
+    let n = puzzle.scrambled_chunks.len();
+    let perms: Vec<Vec<usize>> = if n == 3 {
+        vec![
+            vec![0, 1, 2], vec![0, 2, 1], vec![1, 0, 2],
+            vec![1, 2, 0], vec![2, 0, 1], vec![2, 1, 0],
+        ]
+    } else {
+        let mut out = Vec::new();
+        for a in 0..4 {
+            for b in 0..4 {
+                if b == a { continue; }
+                for c in 0..4 {
+                    if c == a || c == b { continue; }
+                    let d = 6 - a - b - c;
+                    out.push(vec![a, b, c, d]);
+                }
+            }
+        }
+        out
+    };
+    assert!(
+        perms.iter().any(|ord| puzzle.matches_order(ord)),
+        "expected at least one permutation to solve {:?}",
+        puzzle
+    );
+
+    // Verify AdaptiveProfile schedules SentenceOrder silently for Grammar & Kanji/Vocab.
+    let profile = AdaptiveProfile::default();
+    let mk_card = |id, track, reps, stab| CardProgress {
+        key: CardKey::new(id, track),
+        learned_at: now - Duration::days(10),
+        fsrs_state: Some(FsrsMemory {
+            stability: stab,
+            difficulty: 5.0,
+        }),
+        due_at: now,
+        reps,
+        lapses: 0,
+        last_reviewed_at: Some(now - Duration::days(1)),
+    };
+    let g_entry = manifest.entries.iter().find(|e| e.kind == ItemKind::Grammar).unwrap();
+    assert_eq!(
+        pick_recall_angle(g_entry, &mk_card(g_entry.id, SkillTrack::Grammar, 3, 4.0), &profile),
+        RecallAngle::SentenceOrder
+    );
+    let k_entry = manifest.entries.iter().find(|e| e.kind == ItemKind::Kanji).unwrap();
+    assert_eq!(
+        pick_recall_angle(k_entry, &mk_card(k_entry.id, SkillTrack::ContextReading, 3, 4.0), &profile),
+        RecallAngle::SentenceOrder
+    );
+}
+
 #[cfg(feature = "sqlite")]
 #[test]
 fn sqlite_store_and_json_backup_round_trip() {

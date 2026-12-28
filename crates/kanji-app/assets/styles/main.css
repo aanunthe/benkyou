@@ -899,6 +899,103 @@ textarea:focus-visible {
   transform: translateY(1px);
 }
 
+/* JLPT star-order sentence assembly tray and fragment chips (achromatic matte) */
+.order-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 64px;
+  padding: 14px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.order-slot {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--ink-quiet);
+  font-size: 0.96rem;
+  font-weight: 500;
+}
+
+.order-slot.star {
+  border-style: solid;
+  border-color: var(--ink-muted);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.order-slot.filled {
+  border-style: solid;
+  border-color: var(--border-strong);
+  background: var(--btn-bg);
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, transform 90ms ease;
+}
+
+.order-slot.filled:hover:not(:disabled) {
+  background: var(--btn-hover);
+}
+
+.order-slot.filled:disabled {
+  cursor: default;
+}
+
+.order-punct {
+  color: var(--ink-muted);
+  font-size: 1.15rem;
+  padding-left: 2px;
+}
+
+.order-bank {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.order-chip {
+  appearance: none;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--btn-bg);
+  color: var(--ink);
+  font-size: clamp(0.95rem, 1vw + 0.72rem, 1.08rem);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, opacity 120ms ease, transform 90ms ease;
+}
+
+.order-chip:hover:not(:disabled) {
+  background: var(--btn-hover);
+}
+
+.order-chip:active:not(:disabled) {
+  background: var(--btn-active);
+  transform: translateY(1px);
+}
+
+.order-chip.used {
+  opacity: 0.32;
+  background: var(--surface);
+  cursor: default;
+}
+
 .grammar-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
@@ -1450,7 +1547,9 @@ textarea:focus-visible {
   .rating-btn,
   .stroke-pip,
   .example-tab,
-  .filter-chip {
+  .filter-chip,
+  .order-slot.filled,
+  .order-chip {
     transition: none;
   }
 
@@ -1461,7 +1560,8 @@ textarea:focus-visible {
   .btn:active,
   .choice-btn:active,
   .char-cell:active,
-  .rating-btn:active {
+  .rating-btn:active,
+  .order-chip:active {
     transform: none;
   }
 }

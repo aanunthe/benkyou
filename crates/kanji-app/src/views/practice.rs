@@ -5,9 +5,9 @@ use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::srs::format_interval_days;
 use kanji_core::{
-    build_peer_distractors, evaluate_stroke, reading_matches, reading_matches_any,
-    romaji_to_hiragana, CardKey, CardProgress, ItemId, ItemKind, RecallAngle, ReviewRating,
-    SessionCardKind, SkillTrack, SrsEngine, WritingScaffold,
+    build_peer_distractors, build_sentence_order_puzzle, evaluate_stroke, reading_matches,
+    reading_matches_any, romaji_to_hiragana, CardKey, CardProgress, ItemId, ItemKind, RecallAngle,
+    ReviewRating, SessionCardKind, SkillTrack, SrsEngine, WritingScaffold,
 };
 
 #[component]
@@ -22,6 +22,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
     let mut check_status = use_signal(|| Option::<bool>::None);
     let mut grammar_type_mode = use_signal(|| false);
     let mut picked_choice = use_signal(|| Option::<String>::None);
+    let mut order_picked = use_signal(Vec::<usize>::new);
     let mut card_sig = use_signal(String::new);
     let mut card_started_at = use_signal(Utc::now);
 
@@ -94,6 +95,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
         check_status.set(None);
         grammar_type_mode.set(angle == RecallAngle::GrammarProduction);
         picked_choice.set(None);
+        order_picked.set(Vec::new());
         card_started_at.set(Utc::now());
     }
 
@@ -118,6 +120,21 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
         .unwrap_or_else(|| CardProgress::newly_learned(key, now));
     let intervals = SrsEngine::default().preview_intervals(&card_prog, now);
     let progress_pct = (cur_num as f32 / total_num.max(1) as f32) * 100.0;
+
+    let order_puzzle_opt = if track != SkillTrack::Writing
+        && angle == RecallAngle::SentenceOrder
+        && !item.sentences.is_empty()
+    {
+        let n = item.sentences.len();
+        let start = (card_prog.reps as usize) % n;
+        let seed = item.id.raw() as u64 ^ (card_prog.reps as u64).wrapping_mul(31);
+        (0..n).find_map(|offset| {
+            let s = &item.sentences[(start + offset) % n];
+            build_sentence_order_puzzle(s, seed).map(|p| (s.clone(), p))
+        })
+    } else {
+        None
+    };
 
     let mut advance = move |rating: ReviewRating, mistake_count: u32| {
         let elapsed_ms = (Utc::now() - *card_started_at.read())
@@ -304,6 +321,177 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                             on_rate: move |r| advance(r, *mistakes.read()),
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if let Some((sent, puzzle)) = order_puzzle_opt.clone() {
+                // Authentic JLPT star-order sentence assembly drill (語順整序)
+                {
+                    let is_rev = *revealed.read();
+                    let picked = order_picked.read().clone();
+                    let chunk_count = puzzle.scrambled_chunks.len();
+                    let ready_to_check = picked.len() == chunk_count;
+                    let puzzle_for_check = puzzle.clone();
+                    let suggested = match *check_status.read() {
+                        Some(true) => ReviewRating::Good,
+                        Some(false) => ReviewRating::Again,
+                        None => ReviewRating::Good,
+                    };
+
+                    rsx! {
+                        div { class: "stack-md",
+                            div { class: "prompt-center",
+                                span { class: "scaffold-pill strict", "Sentence order · 語順整序" }
+                                p { class: "body-sm muted", style: "margin: 8px 0 0;",
+                                    "{puzzle.en_text}"
+                                }
+                                if !is_rev {
+                                    p { class: "caption quiet", style: "margin: 4px 0 0;",
+                                        "Tap fragments in natural Japanese order."
+                                    }
+                                }
+                            }
+
+                            div { class: "order-tray jp", lang: "ja",
+                                for pos in 0..chunk_count {
+                                    {
+                                        if let Some(&chip_idx) = picked.get(pos) {
+                                            let label = puzzle.scrambled_chunks[chip_idx].clone();
+                                            rsx! {
+                                                button {
+                                                    key: "slot-{pos}",
+                                                    r#type: "button",
+                                                    class: "order-slot filled",
+                                                    disabled: is_rev,
+                                                    onclick: move |_| {
+                                                        if !*revealed.read() {
+                                                            order_picked.write().retain(|&x| x != chip_idx);
+                                                        }
+                                                    },
+                                                    "{label}"
+                                                }
+                                            }
+                                        } else {
+                                            let is_star = pos == puzzle.star_index;
+                                            rsx! {
+                                                span {
+                                                    key: "slot-{pos}",
+                                                    class: if is_star { "order-slot star" } else { "order-slot" },
+                                                    if is_star { "★" } else { "＿" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if !puzzle.trailing_punct.is_empty() {
+                                    span { class: "order-punct", "{puzzle.trailing_punct}" }
+                                }
+                            }
+
+                            if !is_rev {
+                                div { class: "order-bank",
+                                    for (chip_idx, chunk) in puzzle.scrambled_chunks.iter().enumerate() {
+                                        {
+                                            let is_used = picked.contains(&chip_idx);
+                                            let label = chunk.clone();
+                                            rsx! {
+                                                button {
+                                                    key: "chip-{chip_idx}",
+                                                    r#type: "button",
+                                                    class: if is_used { "order-chip used jp" } else { "order-chip jp" },
+                                                    lang: "ja",
+                                                    disabled: is_used,
+                                                    onclick: move |_| {
+                                                        let mut list = order_picked.write();
+                                                        if !list.contains(&chip_idx) {
+                                                            list.push(chip_idx);
+                                                        }
+                                                    },
+                                                    "{label}"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                button {
+                                    r#type: "button",
+                                    class: "btn btn-primary btn-block",
+                                    disabled: !ready_to_check,
+                                    onclick: move |_| {
+                                        let cur = order_picked.read().clone();
+                                        let ok = puzzle_for_check.matches_order(&cur);
+                                        check_status.set(Some(ok));
+                                        revealed.set(true);
+                                    },
+                                    "Check order"
+                                }
+
+                                div { class: "row-between",
+                                    if !picked.is_empty() {
+                                        button {
+                                            r#type: "button",
+                                            class: "btn-text",
+                                            onclick: move |_| order_picked.set(Vec::new()),
+                                            "Clear"
+                                        }
+                                    } else {
+                                        span {}
+                                    }
+                                    button {
+                                        r#type: "button",
+                                        class: "btn-text",
+                                        onclick: move |_| {
+                                            check_status.set(Some(false));
+                                            revealed.set(true);
+                                        },
+                                        "Reveal answer"
+                                    }
+                                }
+                            } else {
+                                if let Some(ok) = *check_status.read() {
+                                    div {
+                                        class: if ok { "notice ok" } else { "notice error" },
+                                        if ok {
+                                            "Correct order"
+                                        } else {
+                                            "Review the natural Japanese order below."
+                                        }
+                                    }
+                                }
+                                ContextualSentenceView {
+                                    sentence: sent.clone(),
+                                    reveal_target: true,
+                                }
+                                div { class: "stack-xs",
+                                    if item.kind == ItemKind::Grammar {
+                                        div { class: "row-line",
+                                            strong { class: "jp", lang: "ja", style: "font-size: 1.25rem;", "{item.literal}" }
+                                            span { class: "body-sm muted", "{item.primary_meaning()}" }
+                                        }
+                                        if let Some(formation) = &item.formation {
+                                            div { class: "formation-box",
+                                                span { class: "caption quiet", "Pattern" }
+                                                div { class: "jp", lang: "ja", style: "font-weight: 600; color: var(--ink);", "{formation}" }
+                                            }
+                                        }
+                                    } else {
+                                        div { class: "row-line",
+                                            strong { class: "jp", lang: "ja", style: "font-size: 1.35rem;", "{item.literal}" }
+                                            span { class: "jp muted", lang: "ja", "{sent.target_reading}" }
+                                        }
+                                        span { class: "body-sm muted", "{item.primary_meaning()}" }
+                                    }
+                                }
+                                RatingButtons {
+                                    intervals,
+                                    suggested: Some(suggested),
+                                    on_rate: move |r| {
+                                        let m = u32::from(matches!(*check_status.read(), Some(false)));
+                                        advance(r, m);
+                                    },
                                 }
                             }
                         }

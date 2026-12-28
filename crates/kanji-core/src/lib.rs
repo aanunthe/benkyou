@@ -10,6 +10,7 @@ pub mod model;
 pub mod pack;
 pub mod planner;
 pub mod romaji;
+pub mod sentence_order;
 pub mod session;
 pub mod srs;
 pub mod storage;
@@ -44,6 +45,7 @@ pub use romaji::{
     hiragana_to_katakana, katakana_to_hiragana, normalize_reading, reading_matches,
     reading_matches_any, romaji_to_hiragana, romaji_to_katakana,
 };
+pub use sentence_order::{build_sentence_order_puzzle, SentenceOrderPuzzle};
 pub use session::{
     build_peer_distractors, build_today_session, DailySessionPlan, RecallAngle, SessionCard,
     SessionCardKind, TodayQuota,

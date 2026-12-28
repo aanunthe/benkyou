@@ -16,6 +16,8 @@ pub enum RecallAngle {
     ReadingToCharacter,
     /// Active grammar production: typed cloze answer required upfront (no choices shown first).
     GrammarProduction,
+    /// JLPT star-order sentence assembly: arrange scrambled Japanese fragments in natural order.
+    SentenceOrder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

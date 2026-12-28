@@ -351,7 +351,13 @@ pub fn pick_recall_angle(
         SkillTrack::Writing => RecallAngle::Standard,
         SkillTrack::Grammar => {
             let tier = profile.stage_fluency(entry.stage);
-            if (card.reps >= 1 && card.stability() >= 1.5)
+            if (card.reps >= 3 && card.reps.is_multiple_of(3))
+                || (card.reps >= 2
+                    && matches!(tier, FluencyTier::Accelerated)
+                    && card.reps.is_multiple_of(2))
+            {
+                RecallAngle::SentenceOrder
+            } else if (card.reps >= 1 && card.stability() >= 1.5)
                 || matches!(tier, FluencyTier::Proficient | FluencyTier::Accelerated)
             {
                 RecallAngle::GrammarProduction
@@ -363,6 +369,16 @@ pub fn pick_recall_angle(
             if card.reps == 0 || entry.primary_meaning.is_empty() || entry.primary_reading.is_empty()
             {
                 RecallAngle::Standard
+            } else if matches!(entry.kind, ItemKind::Kanji | ItemKind::Vocab)
+                && card.reps >= 3
+                && card.reps % 4 == 3
+                && (card.stability() >= 2.0
+                    || matches!(
+                        profile.stage_fluency(entry.stage),
+                        FluencyTier::Proficient | FluencyTier::Accelerated
+                    ))
+            {
+                RecallAngle::SentenceOrder
             } else {
                 match card.reps % 3 {
                     1 => RecallAngle::ReadingToCharacter,
@@ -847,7 +863,13 @@ pub fn build_weak_spot_gauntlet(
     for (idx, (_, _, _, key, stage)) in ranked.into_iter().take(limit).enumerate() {
         let angle = match key.track {
             SkillTrack::Writing => RecallAngle::Standard,
-            SkillTrack::Grammar => RecallAngle::GrammarProduction,
+            SkillTrack::Grammar => {
+                if idx % 3 == 2 {
+                    RecallAngle::SentenceOrder
+                } else {
+                    RecallAngle::GrammarProduction
+                }
+            }
             SkillTrack::ContextReading => {
                 if let Some(entry) = manifest.entry_by_id(key.item_id) {
                     if !entry.primary_meaning.is_empty() && !entry.primary_reading.is_empty() {
