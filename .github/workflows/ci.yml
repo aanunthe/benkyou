@@ -7,13 +7,14 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  GIT_DEFAULT_HASH: sha256
 
 jobs:
   rust-core:
     name: Core Tests & Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -31,7 +32,7 @@ jobs:
     name: Web / iOS Offline PWA
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -69,7 +70,7 @@ jobs:
     name: Desktop Check (Linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install GTK & WebKitGTK dev headers
         run: |
           sudo apt-get update
@@ -83,7 +84,7 @@ jobs:
     name: Android APK Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -166,7 +167,7 @@ jobs:
     name: iOS IPA Build (Unsigned for AltStore/SideStore)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
