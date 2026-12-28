@@ -3476,7 +3476,11 @@ pub fn build_grammar_items(
         )?;
     }
 
-    for spec in extra_specs.iter().chain(crate::grammar_wave4::WAVE4_GRAMMAR_SPECS.iter()) {
+    for spec in extra_specs
+        .iter()
+        .chain(crate::grammar_wave4::WAVE4_GRAMMAR_SPECS.iter())
+        .chain(crate::grammar_wave6::WAVE6_GRAMMAR_SPECS.iter())
+    {
         push_item(
             spec.level,
             spec.pattern,

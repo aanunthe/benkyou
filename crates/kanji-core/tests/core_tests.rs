@@ -347,13 +347,13 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         );
     }
 
-    // Verify open-source JLPT N5-N1 grammar curriculum (432 items, 0 duplicates, 3 distinct cloze examples each).
+    // Verify open-source JLPT N5-N1 grammar curriculum (500 items, 0 duplicates, 3 distinct cloze examples each).
     let grammar_count = manifest
         .entries
         .iter()
         .filter(|e| e.kind == ItemKind::Grammar)
         .count();
-    assert!(grammar_count >= 430, "expected >=430 grammar items, got {grammar_count}");
+    assert!(grammar_count >= 500, "expected >=500 grammar items, got {grammar_count}");
     let mut seen_patterns = std::collections::HashSet::new();
     for g_entry in manifest.entries.iter().filter(|e| e.kind == ItemKind::Grammar) {
         assert!(
@@ -392,8 +392,8 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         }
     }
     assert!(
-        total_grammar_sents >= 1_290,
-        "expected >=1290 grammar cloze sentences, got {total_grammar_sents}"
+        total_grammar_sents >= 1_500,
+        "expected >=1500 grammar cloze sentences, got {total_grammar_sents}"
     );
 
     let targets = [
