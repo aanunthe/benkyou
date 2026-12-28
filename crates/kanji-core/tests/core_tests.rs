@@ -274,7 +274,7 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         .iter()
         .filter(|e| e.kind == ItemKind::Vocab)
         .count();
-    assert!(vocab_count >= 2_500, "expected >=2500 vocab items, got {vocab_count}");
+    assert!(vocab_count >= 3_800, "expected >=3800 vocab items, got {vocab_count}");
     let is_kanji_char = |c: char| ('\u{4E00}'..='\u{9FFF}').contains(&c) || ('\u{3400}'..='\u{4DBF}').contains(&c);
     let kana_vocab_count = items
         .values()
@@ -285,16 +285,16 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         .filter(|it| it.kind == ItemKind::Vocab && it.literal.chars().any(is_kanji_char))
         .count();
     assert!(
-        kana_vocab_count >= 350,
-        "expected >=350 pure-kana vocab items, got {kana_vocab_count}"
+        kana_vocab_count >= 550,
+        "expected >=550 pure-kana vocab items, got {kana_vocab_count}"
     );
     assert!(
-        kanji_vocab_count >= 2_000,
-        "expected >=2000 kanji vocab items, got {kanji_vocab_count}"
+        kanji_vocab_count >= 3_200,
+        "expected >=3200 kanji vocab items, got {kanji_vocab_count}"
     );
     assert!(
-        manifest.total_sentences >= 20_000,
-        "expected >=20000 contextual examples, got {}",
+        manifest.total_sentences >= 23_000,
+        "expected >=23000 contextual examples, got {}",
         manifest.total_sentences
     );
     for v in items.values().filter(|it| it.kind == ItemKind::Vocab) {

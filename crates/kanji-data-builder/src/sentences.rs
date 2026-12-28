@@ -831,9 +831,10 @@ impl SentenceCorpus {
         let mut out = Vec::new();
         for lvl in JlptLevel::ALL {
             let cap = match lvl {
-                JlptLevel::N5 => 260usize,
-                JlptLevel::N4 => 420usize,
-                JlptLevel::N3 | JlptLevel::N2 | JlptLevel::N1 => 520usize,
+                JlptLevel::N5 => 280usize,
+                JlptLevel::N4 => 620usize,
+                JlptLevel::N3 | JlptLevel::N2 => 800usize,
+                JlptLevel::N1 => 780usize,
             };
             let stage = match lvl {
                 JlptLevel::N5 => kanji_core::CurriculumStage::N5Kanji,
@@ -1062,11 +1063,11 @@ impl SentenceCorpus {
         let mut out = Vec::new();
         for lvl in JlptLevel::ALL {
             let (hira_cap, kata_cap) = match lvl {
-                JlptLevel::N5 => (45usize, 35usize),
-                JlptLevel::N4 => (45usize, 45usize),
-                JlptLevel::N3 => (50usize, 50usize),
-                JlptLevel::N2 => (45usize, 55usize),
-                JlptLevel::N1 => (40usize, 50usize),
+                JlptLevel::N5 => (50usize, 40usize),
+                JlptLevel::N4 => (65usize, 65usize),
+                JlptLevel::N3 => (75usize, 75usize),
+                JlptLevel::N2 => (70usize, 80usize),
+                JlptLevel::N1 => (65usize, 75usize),
             };
             let stage = match lvl {
                 JlptLevel::N5 => kanji_core::CurriculumStage::N5Kanji,
