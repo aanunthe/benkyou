@@ -1335,7 +1335,7 @@ fn sentence_order_puzzle_and_adaptive_angle() {
 fn reading_comprehension_passages_and_speed_tracking() {
     use kanji_core::{build_reading_drill, tokenize_passage, AdaptiveProfile, READING_PASSAGES};
 
-    assert_eq!(READING_PASSAGES.len(), 50);
+    assert_eq!(READING_PASSAGES.len(), 75);
     let mut seen_ids = std::collections::HashSet::new();
     let mut per_level: std::collections::BTreeMap<JlptLevel, usize> =
         std::collections::BTreeMap::new();
@@ -1374,13 +1374,13 @@ fn reading_comprehension_passages_and_speed_tracking() {
     for lvl in JlptLevel::ALL {
         assert_eq!(
             per_level.get(&lvl).copied(),
-            Some(10),
-            "expected 10 passages for {lvl}"
+            Some(15),
+            "expected 15 passages for {lvl}"
         );
     }
 
     let n5_drill = build_reading_drill(JlptLevel::N5, 2026, 20);
-    assert_eq!(n5_drill.len(), 10);
+    assert_eq!(n5_drill.len(), 15);
     for prompt in &n5_drill {
         assert_eq!(prompt.level, JlptLevel::N5);
         assert!(prompt.matches_choice(prompt.correct_index));
@@ -1551,11 +1551,11 @@ fn edge_cases_sentence_order_reading_and_counters() {
     // build_reading_drill scoping & zero-count
     assert!(build_reading_drill(JlptLevel::N5, 1, 0).is_empty());
     for (lvl, expected) in [
-        (JlptLevel::N5, 10),
-        (JlptLevel::N4, 20),
-        (JlptLevel::N3, 30),
-        (JlptLevel::N2, 40),
-        (JlptLevel::N1, 50),
+        (JlptLevel::N5, 15),
+        (JlptLevel::N4, 30),
+        (JlptLevel::N3, 45),
+        (JlptLevel::N2, 60),
+        (JlptLevel::N1, 75),
     ] {
         assert_eq!(build_reading_drill(lvl, 42, 100).len(), expected);
     }
