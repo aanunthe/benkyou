@@ -2,11 +2,50 @@ use crate::components::progress_bar::ProgressBar;
 use crate::state::{AppRoute, AppState};
 use chrono::Utc;
 use dioxus::prelude::*;
-use kanji_core::{summarize_level, JlptLevel};
+use kanji_core::{
+    hiragana_to_katakana, katakana_to_hiragana, romaji_to_hiragana, summarize_level, ItemKind,
+    JlptLevel, SkillTrack,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LevelFilter {
+    All,
+    Kana,
+    Kanji,
+    Vocab,
+    Grammar,
+}
+
+impl LevelFilter {
+    fn matches(self, kind: ItemKind) -> bool {
+        match self {
+            LevelFilter::All => true,
+            LevelFilter::Kana => matches!(
+                kind,
+                ItemKind::Hiragana | ItemKind::Katakana | ItemKind::KanaDrill
+            ),
+            LevelFilter::Kanji => kind == ItemKind::Kanji,
+            LevelFilter::Vocab => kind == ItemKind::Vocab,
+            LevelFilter::Grammar => kind == ItemKind::Grammar,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            LevelFilter::All => "All",
+            LevelFilter::Kana => "Kana",
+            LevelFilter::Kanji => "Kanji",
+            LevelFilter::Vocab => "Vocab",
+            LevelFilter::Grammar => "Grammar",
+        }
+    }
+}
 
 #[component]
 pub fn LevelsView(mut state: AppState) -> Element {
     let mut query = use_signal(String::new);
+    let mut active_filter = use_signal(|| LevelFilter::All);
+    let mut visible_limit = use_signal(|| 120usize);
     let selected_level = *state.selected_level.read();
 
     let Some(manifest) = state.manifest.read().clone() else {
@@ -20,7 +59,77 @@ pub fn LevelsView(mut state: AppState) -> Element {
     let now = Utc::now();
     let summary = summarize_level(&manifest, &snapshot, selected_level, now);
     let summary_pct = summary.readiness * 100.0;
+    let cur_filter = *active_filter.read();
+    let vis_limit = *visible_limit.read();
+
     let q = query.read().trim().to_ascii_lowercase();
+    let q_hira = romaji_to_hiragana(&q);
+    let q_kata = hiragana_to_katakana(&q_hira);
+
+    let level_entries = manifest.entries_in_level(selected_level);
+    let count_all = level_entries.len();
+    let count_kana = level_entries
+        .iter()
+        .filter(|e| LevelFilter::Kana.matches(e.kind))
+        .count();
+    let count_kanji = level_entries
+        .iter()
+        .filter(|e| e.kind == ItemKind::Kanji)
+        .count();
+    let count_vocab = level_entries
+        .iter()
+        .filter(|e| e.kind == ItemKind::Vocab)
+        .count();
+    let count_grammar = level_entries
+        .iter()
+        .filter(|e| e.kind == ItemKind::Grammar)
+        .count();
+
+    let mut filter_options = vec![(LevelFilter::All, count_all)];
+    if count_kana > 0 {
+        filter_options.push((LevelFilter::Kana, count_kana));
+    }
+    if count_kanji > 0 {
+        filter_options.push((LevelFilter::Kanji, count_kanji));
+    }
+    if count_vocab > 0 {
+        filter_options.push((LevelFilter::Vocab, count_vocab));
+    }
+    if count_grammar > 0 {
+        filter_options.push((LevelFilter::Grammar, count_grammar));
+    }
+
+    let matches_query = |e: &kanji_core::ManifestEntry| -> bool {
+        if q.is_empty() {
+            return true;
+        }
+        let reading_hira = katakana_to_hiragana(&e.primary_reading);
+        e.literal.contains(&q)
+            || (!q_hira.is_empty() && (e.literal.contains(&q_hira) || reading_hira.contains(&q_hira)))
+            || (!q_kata.is_empty() && e.literal.contains(&q_kata))
+            || e.primary_reading.to_lowercase().contains(&q)
+            || e.primary_meaning.to_lowercase().contains(&q)
+    };
+
+    let stage_views: Vec<_> = summary
+        .stages
+        .iter()
+        .filter_map(|st| {
+            let entries = manifest.entries_in_stage(st.stage);
+            let filtered: Vec<_> = entries
+                .into_iter()
+                .filter(|e| cur_filter.matches(e.kind) && matches_query(e))
+                .cloned()
+                .collect();
+            let locked = !st.is_unlocked;
+            if !locked && filtered.is_empty() && (cur_filter != LevelFilter::All || !q.is_empty()) {
+                None
+            } else {
+                Some((st.clone(), filtered))
+            }
+        })
+        .collect();
+    let total_matches: usize = stage_views.iter().map(|(_, f)| f.len()).sum();
 
     rsx! {
         div { class: "stack-md",
@@ -34,6 +143,10 @@ pub fn LevelsView(mut state: AppState) -> Element {
                             onclick: move |_| {
                                 state.selected_level.set(lvl);
                                 state.ensure_pack_async(lvl);
+                                if lvl != JlptLevel::N5 && *active_filter.read() == LevelFilter::Kana {
+                                    active_filter.set(LevelFilter::All);
+                                }
+                                visible_limit.set(120);
                             },
                             "{lvl}"
                         }
@@ -54,27 +167,42 @@ pub fn LevelsView(mut state: AppState) -> Element {
                 }
             }
 
-            input {
-                class: "input",
-                placeholder: "Search character, reading, or meaning",
-                value: "{query}",
-                oninput: move |e| query.set(e.value()),
+            div { class: "stack-xs",
+                input {
+                    class: "input",
+                    placeholder: "Search kanji, kana, romaji, or English",
+                    value: "{query}",
+                    oninput: move |e| {
+                        query.set(e.value());
+                        visible_limit.set(120);
+                    },
+                }
+
+                div { class: "filter-bar", role: "tablist", "aria-label": "Filter items",
+                    for (flt, cnt) in filter_options {
+                        button {
+                            key: "{flt.label()}",
+                            r#type: "button",
+                            class: if cur_filter == flt { "filter-chip active tabular" } else { "filter-chip tabular" },
+                            onclick: move |_| {
+                                active_filter.set(flt);
+                                visible_limit.set(120);
+                            },
+                            "{flt.label()} ({cnt})"
+                        }
+                    }
+                }
             }
 
-            for st in &summary.stages {
+            if total_matches == 0 && !q.is_empty() {
+                section { class: "section",
+                    div { class: "notice", "No matching items for \"{q}\"." }
+                }
+            }
+
+            for (st, filtered) in stage_views {
                 {
                     let stage = st.stage;
-                    let entries = manifest.entries_in_stage(stage);
-                    let filtered: Vec<_> = entries
-                        .into_iter()
-                        .filter(|e| {
-                            q.is_empty()
-                                || e.literal.contains(&q)
-                                || e.primary_reading.to_lowercase().contains(&q)
-                                || e.primary_meaning.to_lowercase().contains(&q)
-                        })
-                        .cloned()
-                        .collect();
                     let locked = !st.is_unlocked;
                     let st_pct = st.readiness * 100.0;
                     let prereq_stage = stage.prerequisite().unwrap_or(stage);
@@ -107,28 +235,26 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                     let char_items: Vec<_> = filtered
                                         .iter()
                                         .filter(|e| {
-                                            !matches!(
-                                                e.kind,
-                                                kanji_core::ItemKind::Grammar
-                                                    | kanji_core::ItemKind::Vocab
-                                            )
+                                            !matches!(e.kind, ItemKind::Grammar | ItemKind::Vocab)
                                         })
                                         .cloned()
                                         .collect();
                                     let vocab_items: Vec<_> = filtered
                                         .iter()
-                                        .filter(|e| e.kind == kanji_core::ItemKind::Vocab)
+                                        .filter(|e| e.kind == ItemKind::Vocab)
                                         .cloned()
                                         .collect();
                                     let grammar_items: Vec<_> = filtered
                                         .iter()
-                                        .filter(|e| e.kind == kanji_core::ItemKind::Grammar)
+                                        .filter(|e| e.kind == ItemKind::Grammar)
                                         .cloned()
                                         .collect();
+                                    let remaining_chars = char_items.len().saturating_sub(vis_limit);
+                                    let remaining_vocab = vocab_items.len().saturating_sub(vis_limit);
                                     rsx! {
                                         if !char_items.is_empty() {
                                             div { class: "char-grid",
-                                                for entry in char_items.iter().take(120) {
+                                                for entry in char_items.iter().take(vis_limit) {
                                                     {
                                                         let r = snapshot.entry_readiness(entry);
                                                         let cls = if r >= 0.85 {
@@ -154,7 +280,7 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                                                             single_item: Some((
                                                                                 item_id,
                                                                                 if has_w {
-                                                                                    kanji_core::SkillTrack::Writing
+                                                                                    SkillTrack::Writing
                                                                                 } else {
                                                                                     primary_t
                                                                                 },
@@ -174,9 +300,15 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                                     }
                                                 }
                                             }
-                                            if char_items.len() > 120 {
-                                                div { class: "caption quiet",
-                                                    "Showing 120 of {char_items.len()} characters. Search above to narrow down."
+                                            if remaining_chars > 0 {
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn btn-block tabular",
+                                                    onclick: move |_| {
+                                                        let next = *visible_limit.read() + 120;
+                                                        visible_limit.set(next);
+                                                    },
+                                                    "Show more ({remaining_chars} remaining)"
                                                 }
                                             }
                                         }
@@ -184,7 +316,7 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                             div { class: "stack-xs", style: "margin-top: 8px;",
                                                 h3 { class: "section-heading", "Vocabulary ({vocab_items.len()})" }
                                                 div { class: "grammar-list",
-                                                    for entry in vocab_items.iter().take(120) {
+                                                    for entry in vocab_items.iter().take(vis_limit) {
                                                         {
                                                             let r = snapshot.entry_readiness(entry);
                                                             let cls = if r >= 0.85 {
@@ -207,7 +339,7 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                                                             state.route.set(AppRoute::Practice {
                                                                                 single_item: Some((
                                                                                     item_id,
-                                                                                    kanji_core::SkillTrack::ContextReading,
+                                                                                    SkillTrack::ContextReading,
                                                                                 )),
                                                                             });
                                                                         } else {
@@ -225,6 +357,17 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                                                 }
                                                             }
                                                         }
+                                                    }
+                                                }
+                                                if remaining_vocab > 0 {
+                                                    button {
+                                                        r#type: "button",
+                                                        class: "btn btn-block tabular",
+                                                        onclick: move |_| {
+                                                            let next = *visible_limit.read() + 120;
+                                                            visible_limit.set(next);
+                                                        },
+                                                        "Show more vocabulary ({remaining_vocab} remaining)"
                                                     }
                                                 }
                                             }
@@ -256,7 +399,7 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                                                             state.route.set(AppRoute::Practice {
                                                                                 single_item: Some((
                                                                                     item_id,
-                                                                                    kanji_core::SkillTrack::Grammar,
+                                                                                    SkillTrack::Grammar,
                                                                                 )),
                                                                             });
                                                                         } else {

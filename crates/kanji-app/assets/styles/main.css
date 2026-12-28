@@ -488,6 +488,37 @@ textarea:focus-visible {
   background: #181818;
 }
 
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filter-chip {
+  appearance: none;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-muted);
+  font-size: clamp(0.76rem, 0.3vw + 0.68rem, 0.84rem);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.filter-chip:hover {
+  background: var(--btn-bg);
+  color: var(--ink);
+}
+
+.filter-chip.active {
+  background: var(--btn-primary);
+  border-color: var(--btn-primary-hover);
+  color: var(--btn-primary-ink);
+}
+
 .index-tab {
   appearance: none;
   border: none;
@@ -1327,6 +1358,11 @@ textarea:focus-visible {
     gap: 6px;
     font-size: 0.82rem;
   }
+
+  .filter-chip {
+    padding: 5px 9px;
+    font-size: 0.74rem;
+  }
 }
 
 /* Side-by-side writing layout on tablets, desktop, and short landscape phones */
@@ -1413,7 +1449,8 @@ textarea:focus-visible {
   .char-cell,
   .rating-btn,
   .stroke-pip,
-  .example-tab {
+  .example-tab,
+  .filter-chip {
     transition: none;
   }
 

@@ -515,6 +515,33 @@ fn adaptive_timing_engine_and_no_skip_gating() {
     assert_eq!(gauntlet.cards.len(), 2);
     assert_eq!(gauntlet.cards[0].item_id, weak_id);
     assert_eq!(gauntlet.cards[0].angle, RecallAngle::MeaningToReading);
+
+    // Per-tier timing calibration: N1 kanji gets 1.4x headroom over N5 kana.
+    assert!((AdaptiveProfile::stage_time_multiplier(CurriculumStage::N5Hiragana) - 1.0).abs() < 1e-4);
+    assert!((AdaptiveProfile::stage_time_multiplier(CurriculumStage::N1Kanji) - 1.4).abs() < 1e-4);
+    let mut n1_fast = AdaptiveProfile::default();
+    let mut n5_same_speed = AdaptiveProfile::default();
+    // 2600 ms/stroke is fast for N1 (<= 2200 * 1.4 = 3080) but NOT fast for N5 kana (<= 2200).
+    for _ in 0..5 {
+        n1_fast.record_attempt(
+            CurriculumStage::N1Kanji,
+            SkillTrack::Writing,
+            26_000,
+            10,
+            0,
+            ReviewRating::Good,
+        );
+        n5_same_speed.record_attempt(
+            CurriculumStage::N5Hiragana,
+            SkillTrack::Writing,
+            26_000,
+            10,
+            0,
+            ReviewRating::Good,
+        );
+    }
+    assert_eq!(n1_fast.stage_fluency(CurriculumStage::N1Kanji), FluencyTier::Accelerated);
+    assert_eq!(n5_same_speed.stage_fluency(CurriculumStage::N5Hiragana), FluencyTier::Proficient);
 }
 
 #[test]

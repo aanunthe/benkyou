@@ -89,28 +89,44 @@ impl AdaptiveProfile {
         }
     }
 
-    fn is_fast_threshold(track: SkillTrack, norm_ms: f32) -> bool {
-        match track {
-            SkillTrack::Writing => norm_ms <= 2200.0,
-            SkillTrack::ContextReading => norm_ms <= 3200.0,
-            SkillTrack::Grammar => norm_ms <= 3500.0,
+    /// Per-JLPT-tier timing multiplier so complex higher-level kanji and grammar
+    /// get realistic cognitive headroom relative to N5 kana drills.
+    pub fn stage_time_multiplier(stage: CurriculumStage) -> f32 {
+        match stage {
+            CurriculumStage::N5Hiragana | CurriculumStage::N5Katakana => 1.00,
+            CurriculumStage::N5Kanji => 1.05,
+            CurriculumStage::N4Kanji => 1.12,
+            CurriculumStage::N3Kanji => 1.20,
+            CurriculumStage::N2Kanji => 1.30,
+            CurriculumStage::N1Kanji => 1.40,
         }
     }
 
-    fn is_upgrade_fast_threshold(track: SkillTrack, norm_ms: f32) -> bool {
-        match track {
-            SkillTrack::Writing => norm_ms <= 1800.0,
-            SkillTrack::ContextReading => norm_ms <= 2600.0,
-            SkillTrack::Grammar => norm_ms <= 2800.0,
-        }
+    fn is_fast_threshold(stage: CurriculumStage, track: SkillTrack, norm_ms: f32) -> bool {
+        let base = match track {
+            SkillTrack::Writing => 2200.0,
+            SkillTrack::ContextReading => 3200.0,
+            SkillTrack::Grammar => 3500.0,
+        };
+        norm_ms <= base * Self::stage_time_multiplier(stage)
     }
 
-    fn is_slow_threshold(track: SkillTrack, norm_ms: f32) -> bool {
-        match track {
-            SkillTrack::Writing => norm_ms >= 5200.0,
-            SkillTrack::ContextReading => norm_ms >= 8500.0,
-            SkillTrack::Grammar => norm_ms >= 9500.0,
-        }
+    fn is_upgrade_fast_threshold(stage: CurriculumStage, track: SkillTrack, norm_ms: f32) -> bool {
+        let base = match track {
+            SkillTrack::Writing => 1800.0,
+            SkillTrack::ContextReading => 2600.0,
+            SkillTrack::Grammar => 2800.0,
+        };
+        norm_ms <= base * Self::stage_time_multiplier(stage)
+    }
+
+    fn is_slow_threshold(stage: CurriculumStage, track: SkillTrack, norm_ms: f32) -> bool {
+        let base = match track {
+            SkillTrack::Writing => 5200.0,
+            SkillTrack::ContextReading => 8500.0,
+            SkillTrack::Grammar => 9500.0,
+        };
+        norm_ms >= base * Self::stage_time_multiplier(stage)
     }
 
     /// Records a single completed attempt's timing and accuracy locally.
@@ -140,7 +156,7 @@ impl AdaptiveProfile {
         entry.samples = entry.samples.saturating_add(1);
         entry.total_time_ms = entry.total_time_ms.saturating_add(clamped as u64);
 
-        if clean && Self::is_fast_threshold(track, norm_ms) {
+        if clean && Self::is_fast_threshold(stage, track, norm_ms) {
             entry.fast_clean_streak = entry.fast_clean_streak.saturating_add(1);
             entry.struggle_streak = 0;
         } else if !clean || matches!(rating, ReviewRating::Again | ReviewRating::Hard) {
@@ -188,17 +204,20 @@ impl AdaptiveProfile {
             .max(r.map_or(0, |s| s.struggle_streak))
             .max(g.map_or(0, |s| s.struggle_streak));
 
-        let fast_all = w.is_none_or(|s| s.ema_duration_ms <= 2200.0)
-            && r.is_none_or(|s| s.ema_duration_ms <= 3200.0)
-            && g.is_none_or(|s| s.ema_duration_ms <= 3500.0);
-        let prof_speed = w.is_none_or(|s| s.ema_duration_ms <= 3400.0)
-            && r.is_none_or(|s| s.ema_duration_ms <= 5000.0)
-            && g.is_none_or(|s| s.ema_duration_ms <= 5500.0);
-        let any_slow = w.is_some_and(|s| Self::is_slow_threshold(SkillTrack::Writing, s.ema_duration_ms))
-            || r.is_some_and(|s| {
-                Self::is_slow_threshold(SkillTrack::ContextReading, s.ema_duration_ms)
-            })
-            || g.is_some_and(|s| Self::is_slow_threshold(SkillTrack::Grammar, s.ema_duration_ms));
+        let mult = Self::stage_time_multiplier(stage);
+        let fast_all = w.is_none_or(|s| s.ema_duration_ms <= 2200.0 * mult)
+            && r.is_none_or(|s| s.ema_duration_ms <= 3200.0 * mult)
+            && g.is_none_or(|s| s.ema_duration_ms <= 3500.0 * mult);
+        let prof_speed = w.is_none_or(|s| s.ema_duration_ms <= 3400.0 * mult)
+            && r.is_none_or(|s| s.ema_duration_ms <= 5000.0 * mult)
+            && g.is_none_or(|s| s.ema_duration_ms <= 5500.0 * mult);
+        let any_slow = w.is_some_and(|s| {
+            Self::is_slow_threshold(stage, SkillTrack::Writing, s.ema_duration_ms)
+        }) || r.is_some_and(|s| {
+            Self::is_slow_threshold(stage, SkillTrack::ContextReading, s.ema_duration_ms)
+        }) || g.is_some_and(|s| {
+            Self::is_slow_threshold(stage, SkillTrack::Grammar, s.ema_duration_ms)
+        });
 
         if total_samples >= 4 && avg_acc >= 0.90 && max_fast_streak >= 4 && fast_all {
             FluencyTier::Accelerated
@@ -248,7 +267,7 @@ impl AdaptiveProfile {
             return chosen;
         }
         let norm_ms = Self::normalized_ms(track, duration_ms, stroke_count);
-        if Self::is_upgrade_fast_threshold(track, norm_ms) {
+        if Self::is_upgrade_fast_threshold(stage, track, norm_ms) {
             ReviewRating::Easy
         } else {
             chosen
