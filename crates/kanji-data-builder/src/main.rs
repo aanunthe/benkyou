@@ -52,7 +52,7 @@ fn run() -> Result<(), String> {
     let mut next_id = 1u32;
     let mut next_sent_id = 1u32;
 
-    let kana_items = kana_curriculum::build_kana_items(&kvg, &mut next_id)?;
+    let kana_items = kana_curriculum::build_kana_items(&kvg, &mut next_id, &mut next_sent_id)?;
     println!("    built {} kana & drill items for N5", kana_items.len());
 
     let mut items_by_level: HashMap<JlptLevel, Vec<StudyItem>> = HashMap::new();
@@ -162,10 +162,30 @@ fn run() -> Result<(), String> {
 
     let vocab_items = corpus.pick_core_vocab_items(&jlpt_map, &mut next_id, &mut next_sent_id);
     println!(
-        "    built {} JLPT N5-N1 core vocabulary items from JMdict",
+        "    built {} JLPT N5-N1 core kanji vocabulary items from JMdict",
         vocab_items.len()
     );
     for (lvl, item) in vocab_items {
+        items_by_level.get_mut(&lvl).unwrap().push(item);
+    }
+
+    let mut existing_literals = HashSet::new();
+    for list in items_by_level.values() {
+        for it in list {
+            existing_literals.insert(it.literal.clone());
+        }
+    }
+    let kana_vocab_items = corpus.pick_kana_vocab_items(
+        &jlpt_map,
+        &existing_literals,
+        &mut next_id,
+        &mut next_sent_id,
+    );
+    println!(
+        "    built {} JLPT N5-N1 kana-only vocabulary items from JMdict",
+        kana_vocab_items.len()
+    );
+    for (lvl, item) in kana_vocab_items {
         items_by_level.get_mut(&lvl).unwrap().push(item);
     }
 

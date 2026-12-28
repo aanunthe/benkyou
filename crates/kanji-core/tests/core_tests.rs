@@ -250,23 +250,40 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
     assert_eq!(count_kind(CurriculumStage::N2Kanji, ItemKind::Kanji), 367);
     assert_eq!(count_kind(CurriculumStage::N1Kanji, ItemKind::Kanji), 1232);
 
-    // Verify expanded kana drills & JMdict core vocabulary bank.
+    // Verify expanded kana drills & JMdict kanji + kana-only core vocabulary bank.
     let drill_count = manifest
         .entries
         .iter()
         .filter(|e| e.kind == ItemKind::KanaDrill)
         .count();
-    assert!(drill_count >= 70, "expected >=70 kana drills, got {drill_count}");
+    assert!(drill_count >= 100, "expected >=100 kana drills, got {drill_count}");
 
     let vocab_count = manifest
         .entries
         .iter()
         .filter(|e| e.kind == ItemKind::Vocab)
         .count();
-    assert!(vocab_count >= 750, "expected >=750 vocab items, got {vocab_count}");
+    assert!(vocab_count >= 2_500, "expected >=2500 vocab items, got {vocab_count}");
+    let is_kanji_char = |c: char| ('\u{4E00}'..='\u{9FFF}').contains(&c) || ('\u{3400}'..='\u{4DBF}').contains(&c);
+    let kana_vocab_count = items
+        .values()
+        .filter(|it| it.kind == ItemKind::Vocab && !it.literal.chars().any(is_kanji_char))
+        .count();
+    let kanji_vocab_count = items
+        .values()
+        .filter(|it| it.kind == ItemKind::Vocab && it.literal.chars().any(is_kanji_char))
+        .count();
     assert!(
-        manifest.total_sentences >= 13_000,
-        "expected >=13000 contextual examples, got {}",
+        kana_vocab_count >= 350,
+        "expected >=350 pure-kana vocab items, got {kana_vocab_count}"
+    );
+    assert!(
+        kanji_vocab_count >= 2_000,
+        "expected >=2000 kanji vocab items, got {kanji_vocab_count}"
+    );
+    assert!(
+        manifest.total_sentences >= 18_000,
+        "expected >=18000 contextual examples, got {}",
         manifest.total_sentences
     );
     for v in items.values().filter(|it| it.kind == ItemKind::Vocab) {
@@ -275,6 +292,48 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         assert!(!v.primary_reading().is_empty(), "vocab {} missing reading", v.literal);
         assert!(!v.primary_meaning().is_empty(), "vocab {} missing meaning", v.literal);
         assert!(!v.sentences.is_empty(), "vocab {} missing sentence/gloss", v.literal);
+        for s in &v.sentences {
+            assert!(
+                s.tokens.iter().any(|t| t.is_target),
+                "vocab {} sentence missing target token",
+                v.literal
+            );
+            assert!(!s.en_text.is_empty(), "vocab {} sentence missing English", v.literal);
+        }
+    }
+
+    // Verify all 46 Hiragana and 47 Katakana gojuon items carry >=3 bilingual contexts.
+    for k in items.values().filter(|it| {
+        it.kind == ItemKind::Hiragana
+            || (it.kind == ItemKind::Katakana && it.literal != "゛" && it.literal != "゜")
+    }) {
+        assert!(
+            k.sentences.len() >= 3,
+            "kana {} expected >=3 contexts, got {}",
+            k.literal,
+            k.sentences.len()
+        );
+        for s in &k.sentences {
+            assert!(
+                s.tokens.iter().any(|t| t.is_target),
+                "kana {} sentence '{}' missing target token",
+                k.literal,
+                s.jp_text
+            );
+            assert!(!s.en_text.is_empty(), "kana {} sentence missing English", k.literal);
+        }
+    }
+
+    // Verify zero duplicate (stage, kind, literal) entries across the entire manifest.
+    let mut seen_entries = std::collections::HashSet::new();
+    for e in &manifest.entries {
+        assert!(
+            seen_entries.insert((e.stage, e.kind, e.literal.as_str())),
+            "duplicate manifest entry: {:?} {:?} {}",
+            e.stage,
+            e.kind,
+            e.literal
+        );
     }
 
     // Verify open-source JLPT N5-N1 grammar curriculum (252 items, 0 duplicates, 2 cloze examples each).

@@ -46,6 +46,52 @@ fn is_kanji(c: char) -> bool {
     ('\u{4E00}'..='\u{9FFF}').contains(&c) || ('\u{3400}'..='\u{4DBF}').contains(&c)
 }
 
+fn is_hiragana(c: char) -> bool {
+    ('\u{3041}'..='\u{3096}').contains(&c)
+}
+
+fn is_katakana(c: char) -> bool {
+    ('\u{30A1}'..='\u{30FA}').contains(&c)
+}
+
+fn is_kana_char(c: char) -> bool {
+    is_hiragana(c) || is_katakana(c) || c == 'ー'
+}
+
+fn contains_bounded_kanji_word(haystack: &str, word: &str) -> bool {
+    for (start, matched) in haystack.match_indices(word) {
+        let prev_ok = haystack[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_kanji(c));
+        let next_ok = haystack[start + matched.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !is_kanji(c));
+        if prev_ok && next_ok {
+            return true;
+        }
+    }
+    false
+}
+
+fn contains_bounded_katakana_word(haystack: &str, word: &str) -> bool {
+    for (start, matched) in haystack.match_indices(word) {
+        let prev_ok = haystack[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_katakana(c) && c != 'ー');
+        let next_ok = haystack[start + matched.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !is_katakana(c) && c != 'ー');
+        if prev_ok && next_ok {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_particle(s: &str) -> bool {
     matches!(
         s,
@@ -483,9 +529,66 @@ impl SentenceCorpus {
         }
     }
 
+    fn materialize_word_example(
+        &self,
+        ex: &RawExample,
+        word: &str,
+        reading: &str,
+        gloss: &str,
+        next_sent_id: &mut u32,
+    ) -> ContextualSentence {
+        let id = *next_sent_id;
+        *next_sent_id += 1;
+
+        let target_span = ex
+            .jp
+            .contains(word)
+            .then_some(word)
+            .or_else(|| (!ex.ex_text.is_empty() && ex.jp.contains(&ex.ex_text)).then_some(ex.ex_text.as_str()));
+
+        let norm_reading = if reading.is_empty() {
+            kanji_core::katakana_to_hiragana(&ex.target_reading)
+        } else {
+            kanji_core::katakana_to_hiragana(reading)
+        };
+        let norm_gloss = if gloss.is_empty() {
+            ex.target_gloss.as_str()
+        } else {
+            gloss
+        };
+
+        let mut tokens = self.tokenize_sentence(&ex.jp, '\0', target_span, &norm_reading, norm_gloss);
+        if !tokens.iter().any(|t| t.is_target) {
+            if let Some(tok) = tokens.iter_mut().find(|t| t.surface.contains(word)) {
+                tok.is_target = true;
+                if tok.reading.is_none() && !norm_reading.is_empty() {
+                    tok.reading = Some(norm_reading.clone());
+                }
+                if tok.gloss.is_none() && !norm_gloss.is_empty() {
+                    tok.gloss = Some(norm_gloss.to_string());
+                }
+            } else if let Some(tok) = tokens
+                .iter_mut()
+                .find(|t| !matches!(t.surface.as_str(), "。" | "、" | "！" | "？" | "「" | "」"))
+            {
+                tok.is_target = true;
+            }
+        }
+
+        ContextualSentence {
+            id,
+            jp_text: ex.jp.clone(),
+            en_text: ex.en.clone(),
+            target_reading: norm_reading,
+            target_meaning: norm_gloss.to_string(),
+            tokens,
+            is_compound_fallback: false,
+        }
+    }
+
     /// Selects level-appropriate high-frequency JMdict core vocabulary compounds (`ItemKind::Vocab`),
     /// strictly classified by the hardest constituent kanji's JLPT tier so N5 vocab never leaks
-    /// harder kanji. Attaches real JMdict example sentences when available.
+    /// harder kanji. Attaches up to 4 real JMdict example sentences when available.
     pub fn pick_core_vocab_items(
         &self,
         jlpt_map: &HashMap<char, JlptLevel>,
@@ -499,7 +602,8 @@ impl SentenceCorpus {
             }
         }
 
-        let mut by_level: HashMap<JlptLevel, Vec<(u8, usize, &str, &LexEntry)>> = HashMap::new();
+        type KanjiVocabCandidate<'a> = (usize, u8, usize, &'a str, &'a LexEntry);
+        let mut by_level: HashMap<JlptLevel, Vec<KanjiVocabCandidate<'_>>> = HashMap::new();
         for (word, entry) in &self.lexicon {
             let len = word.chars().count();
             if !(2..=5).contains(&len) || entry.priority_rank > 2 || entry.gloss.is_empty() {
@@ -524,19 +628,19 @@ impl SentenceCorpus {
             let Some(lvl) = max_lvl else {
                 continue;
             };
-            let has_ex = usize::from(!ex_by_word.contains_key(word.as_str()));
+            let has_ex_missing = usize::from(!ex_by_word.contains_key(word.as_str()));
             by_level
                 .entry(lvl)
                 .or_default()
-                .push((entry.priority_rank, has_ex, word.as_str(), entry));
+                .push((has_ex_missing, entry.priority_rank, len, word.as_str(), entry));
         }
 
         let mut out = Vec::new();
         for lvl in JlptLevel::ALL {
             let cap = match lvl {
-                JlptLevel::N5 => 120usize,
-                JlptLevel::N4 => 150usize,
-                JlptLevel::N3 | JlptLevel::N2 | JlptLevel::N1 => 180usize,
+                JlptLevel::N5 => 260usize,
+                JlptLevel::N4 => 420usize,
+                JlptLevel::N3 | JlptLevel::N2 | JlptLevel::N1 => 520usize,
             };
             let stage = match lvl {
                 JlptLevel::N5 => kanji_core::CurriculumStage::N5Kanji,
@@ -548,27 +652,87 @@ impl SentenceCorpus {
             let Some(mut candidates) = by_level.remove(&lvl) else {
                 continue;
             };
-            candidates.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)).then_with(|| a.2.cmp(b.2)));
+            candidates.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+                    .then_with(|| a.3.cmp(b.3))
+            });
 
             let mut order_idx = 20_000u16;
-            for (_, _, word, entry) in candidates.into_iter().take(cap) {
-                let first_kanji = word.chars().find(|&c| is_kanji(c)).unwrap_or('日');
+            for (_, _, _, word, entry) in candidates.into_iter().take(cap) {
                 let mut sentences = Vec::new();
+                let mut seen_jp: HashSet<&str> = HashSet::new();
                 if let Some(ex_idxs) = ex_by_word.get(word) {
-                    let mut seen_jp = HashSet::new();
                     for &ei in ex_idxs {
-                        if sentences.len() >= 2 {
+                        if sentences.len() >= 4 {
                             break;
                         }
                         let ex = &self.examples[ei];
                         if seen_jp.insert(ex.jp.as_str()) {
-                            sentences.push(self.materialize_example(
+                            sentences.push(self.materialize_word_example(
                                 ex,
-                                first_kanji,
+                                word,
                                 &entry.reading,
                                 &entry.gloss,
                                 next_sent_id,
                             ));
+                        }
+                    }
+                }
+                // Top up with boundary-safe real JMdict/Tatoeba sentences containing `word`.
+                if sentences.len() < 4 {
+                    let seed_kanji = word
+                        .chars()
+                        .filter(|&c| is_kanji(c))
+                        .min_by_key(|c| self.examples_by_kanji.get(c).map_or(usize::MAX, Vec::len));
+                    if let Some(ch) = seed_kanji {
+                        if let Some(cand_idxs) = self.examples_by_kanji.get(&ch) {
+                            let mut ranked: Vec<(u8, u8, usize, usize)> = Vec::new();
+                            for &ei in cand_idxs {
+                                let ex = &self.examples[ei];
+                                if seen_jp.contains(ex.jp.as_str())
+                                    || !contains_bounded_kanji_word(&ex.jp, word)
+                                {
+                                    continue;
+                                }
+                                let mut lvl_rank = 0u8;
+                                for c in ex.jp.chars() {
+                                    if is_kanji(c) {
+                                        match jlpt_map.get(&c) {
+                                            Some(&l) if l <= lvl => {}
+                                            Some(_) => lvl_rank = lvl_rank.max(1),
+                                            None => lvl_rank = lvl_rank.max(2),
+                                        }
+                                    }
+                                }
+                                let common_rank = u8::from(!ex.common);
+                                let char_len = ex.jp.chars().count();
+                                let len_penalty = if (8..=36).contains(&char_len) {
+                                    0
+                                } else if char_len < 8 {
+                                    8 - char_len
+                                } else {
+                                    char_len - 36
+                                };
+                                ranked.push((lvl_rank, common_rank, len_penalty, ei));
+                            }
+                            ranked.sort();
+                            for (_, _, _, ei) in ranked {
+                                if sentences.len() >= 4 {
+                                    break;
+                                }
+                                let ex = &self.examples[ei];
+                                if seen_jp.insert(ex.jp.as_str()) {
+                                    sentences.push(self.materialize_word_example(
+                                        ex,
+                                        word,
+                                        &entry.reading,
+                                        &entry.gloss,
+                                        next_sent_id,
+                                    ));
+                                }
+                            }
                         }
                     }
                 }
@@ -618,6 +782,221 @@ impl SentenceCorpus {
                     },
                 ));
                 order_idx = order_idx.saturating_add(1);
+            }
+        }
+        out
+    }
+
+    /// Extracts high-frequency pure-kana JLPT vocabulary (hiragana adverbs/onomatopoeia +
+    /// katakana loanwords) from JMdict, requiring at least 1 real bilingual Tatoeba/JMdict sentence
+    /// and never duplicating any existing literal.
+    pub fn pick_kana_vocab_items(
+        &self,
+        jlpt_map: &HashMap<char, JlptLevel>,
+        existing_literals: &HashSet<String>,
+        next_id: &mut u32,
+        next_sent_id: &mut u32,
+    ) -> Vec<(JlptLevel, kanji_core::StudyItem)> {
+        let mut ex_by_word: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut kata_ex_idxs: Vec<usize> = Vec::new();
+        for (idx, ex) in self.examples.iter().enumerate() {
+            if !ex.ex_text.is_empty() && ex.jp.contains(&ex.ex_text) {
+                ex_by_word.entry(ex.ex_text.as_str()).or_default().push(idx);
+            }
+            if ex.jp.chars().any(is_katakana) {
+                kata_ex_idxs.push(idx);
+            }
+        }
+
+        let easiest_kanji_level = |jp: &str| -> Option<JlptLevel> {
+            let mut hardest: Option<JlptLevel> = None;
+            for ch in jp.chars() {
+                if is_kanji(ch) {
+                    let lvl = jlpt_map.get(&ch).copied()?;
+                    hardest = Some(hardest.map_or(lvl, |cur| cur.max(lvl)));
+                }
+            }
+            Some(hardest.unwrap_or(JlptLevel::N5))
+        };
+
+        // Partition candidates by (level, is_katakana) for balanced hiragana & katakana coverage.
+        type KanaVocabCandidate<'a> = (u8, usize, &'a str, &'a LexEntry);
+        let mut by_bucket: HashMap<(JlptLevel, bool), Vec<KanaVocabCandidate<'_>>> =
+            HashMap::new();
+
+        for (word, entry) in &self.lexicon {
+            let len = word.chars().count();
+            if !(2..=7).contains(&len)
+                || entry.priority_rank > 2
+                || entry.gloss.is_empty()
+                || existing_literals.contains(word.as_str())
+                || word.chars().any(is_kanji)
+                || !word.chars().all(is_kana_char)
+            {
+                continue;
+            }
+            let Some(ex_idxs) = ex_by_word.get(word.as_str()) else {
+                continue;
+            };
+            if ex_idxs.is_empty() {
+                continue;
+            }
+
+            let best_sent_lvl = ex_idxs
+                .iter()
+                .filter_map(|&ei| easiest_kanji_level(&self.examples[ei].jp))
+                .min();
+
+            let lvl = match best_sent_lvl {
+                Some(JlptLevel::N5) if entry.priority_rank == 1 && len <= 5 => JlptLevel::N5,
+                Some(JlptLevel::N5) | Some(JlptLevel::N4) => JlptLevel::N4,
+                Some(JlptLevel::N3) => JlptLevel::N3,
+                Some(JlptLevel::N2) => JlptLevel::N2,
+                Some(JlptLevel::N1) => JlptLevel::N1,
+                None => match entry.priority_rank {
+                    1 => JlptLevel::N3,
+                    _ => JlptLevel::N2,
+                },
+            };
+
+            let is_kata = word.chars().any(is_katakana);
+            by_bucket
+                .entry((lvl, is_kata))
+                .or_default()
+                .push((entry.priority_rank, len, word.as_str(), entry));
+        }
+
+        let mut out = Vec::new();
+        for lvl in JlptLevel::ALL {
+            let (hira_cap, kata_cap) = match lvl {
+                JlptLevel::N5 => (45usize, 35usize),
+                JlptLevel::N4 => (45usize, 45usize),
+                JlptLevel::N3 => (50usize, 50usize),
+                JlptLevel::N2 => (45usize, 55usize),
+                JlptLevel::N1 => (40usize, 50usize),
+            };
+            let stage = match lvl {
+                JlptLevel::N5 => kanji_core::CurriculumStage::N5Kanji,
+                JlptLevel::N4 => kanji_core::CurriculumStage::N4Kanji,
+                JlptLevel::N3 => kanji_core::CurriculumStage::N3Kanji,
+                JlptLevel::N2 => kanji_core::CurriculumStage::N2Kanji,
+                JlptLevel::N1 => kanji_core::CurriculumStage::N1Kanji,
+            };
+
+            let mut order_idx = 25_000u16;
+            for (is_kata, cap) in [(false, hira_cap), (true, kata_cap)] {
+                let Some(mut cands) = by_bucket.remove(&(lvl, is_kata)) else {
+                    continue;
+                };
+                cands.sort_by(|a, b| {
+                    a.0.cmp(&b.0)
+                        .then_with(|| a.1.cmp(&b.1))
+                        .then_with(|| a.2.cmp(b.2))
+                });
+                for (_, _, word, entry) in cands.into_iter().take(cap) {
+                    let hira_reading = kanji_core::katakana_to_hiragana(word);
+                    let mut sentences = Vec::new();
+                    let mut seen_jp: HashSet<&str> = HashSet::new();
+                    if let Some(ex_idxs) = ex_by_word.get(word) {
+                        // Prefer examples with lower kanji complexity first.
+                        let mut ranked_idxs: Vec<(u8, usize)> = ex_idxs
+                            .iter()
+                            .map(|&ei| {
+                                let rank = match easiest_kanji_level(&self.examples[ei].jp) {
+                                    Some(l) if l <= lvl => 0,
+                                    Some(_) => 1,
+                                    None => 2,
+                                };
+                                (rank, ei)
+                            })
+                            .collect();
+                        ranked_idxs.sort();
+                        for (_, ei) in ranked_idxs {
+                            if sentences.len() >= 4 {
+                                break;
+                            }
+                            let ex = &self.examples[ei];
+                            if seen_jp.insert(ex.jp.as_str()) {
+                                sentences.push(self.materialize_word_example(
+                                    ex,
+                                    word,
+                                    &hira_reading,
+                                    &entry.gloss,
+                                    next_sent_id,
+                                ));
+                            }
+                        }
+                    }
+                    // For katakana loanwords (len >= 3), top up to 4 real sentences via boundary-safe match.
+                    if is_kata && word.chars().count() >= 3 && sentences.len() < 4 {
+                        let mut ranked: Vec<(u8, u8, usize)> = Vec::new();
+                        for &ei in &kata_ex_idxs {
+                            let ex = &self.examples[ei];
+                            if seen_jp.contains(ex.jp.as_str())
+                                || !contains_bounded_katakana_word(&ex.jp, word)
+                            {
+                                continue;
+                            }
+                            let lvl_rank = match easiest_kanji_level(&ex.jp) {
+                                Some(l) if l <= lvl => 0,
+                                Some(_) => 1,
+                                None => 2,
+                            };
+                            ranked.push((lvl_rank, u8::from(!ex.common), ei));
+                        }
+                        ranked.sort();
+                        for (_, _, ei) in ranked {
+                            if sentences.len() >= 4 {
+                                break;
+                            }
+                            let ex = &self.examples[ei];
+                            if seen_jp.insert(ex.jp.as_str()) {
+                                sentences.push(self.materialize_word_example(
+                                    ex,
+                                    word,
+                                    &hira_reading,
+                                    &entry.gloss,
+                                    next_sent_id,
+                                ));
+                            }
+                        }
+                    }
+                    if sentences.is_empty() {
+                        continue;
+                    }
+
+                    let id = kanji_core::ItemId::new(*next_id);
+                    *next_id += 1;
+                    out.push((
+                        lvl,
+                        kanji_core::StudyItem {
+                            id,
+                            literal: word.to_string(),
+                            stage,
+                            kind: kanji_core::ItemKind::Vocab,
+                            onyomi: Vec::new(),
+                            kunyomi: vec![hira_reading],
+                            meanings: vec![entry.gloss.clone()],
+                            radical: None,
+                            radical_number: None,
+                            components: vec![if is_kata {
+                                "Katakana Vocab".to_string()
+                            } else {
+                                "Kana Vocab".to_string()
+                            }],
+                            stroke_count: 0,
+                            frequency: Some(entry.priority_rank as u16),
+                            grade: None,
+                            strokes: Vec::new(),
+                            sentences,
+                            confusable_notes: None,
+                            formation: None,
+                            distractors: Vec::new(),
+                            order_index: order_idx,
+                        },
+                    ));
+                    order_idx = order_idx.saturating_add(1);
+                }
             }
         }
         out
