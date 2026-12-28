@@ -106,7 +106,18 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                 {
                                     let char_items: Vec<_> = filtered
                                         .iter()
-                                        .filter(|e| e.kind != kanji_core::ItemKind::Grammar)
+                                        .filter(|e| {
+                                            !matches!(
+                                                e.kind,
+                                                kanji_core::ItemKind::Grammar
+                                                    | kanji_core::ItemKind::Vocab
+                                            )
+                                        })
+                                        .cloned()
+                                        .collect();
+                                    let vocab_items: Vec<_> = filtered
+                                        .iter()
+                                        .filter(|e| e.kind == kanji_core::ItemKind::Vocab)
                                         .cloned()
                                         .collect();
                                     let grammar_items: Vec<_> = filtered
@@ -166,6 +177,55 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                             if char_items.len() > 120 {
                                                 div { class: "caption quiet",
                                                     "Showing 120 of {char_items.len()} characters. Search above to narrow down."
+                                                }
+                                            }
+                                        }
+                                        if !vocab_items.is_empty() {
+                                            div { class: "stack-xs", style: "margin-top: 8px;",
+                                                h3 { class: "section-heading", "Vocabulary ({vocab_items.len()})" }
+                                                div { class: "grammar-list",
+                                                    for entry in vocab_items.iter().take(120) {
+                                                        {
+                                                            let r = snapshot.entry_readiness(entry);
+                                                            let cls = if r >= 0.85 {
+                                                                "grammar-row retained"
+                                                            } else if r > 0.0 {
+                                                                "grammar-row learning"
+                                                            } else {
+                                                                "grammar-row"
+                                                            };
+                                                            let item_id = entry.id;
+                                                            let is_learned = snapshot.is_item_learned(entry);
+                                                            rsx! {
+                                                                button {
+                                                                    key: "{entry.id.raw()}",
+                                                                    r#type: "button",
+                                                                    class: cls,
+                                                                    onclick: move |_| {
+                                                                        state.ensure_pack_async(stage.level());
+                                                                        if is_learned {
+                                                                            state.route.set(AppRoute::Practice {
+                                                                                single_item: Some((
+                                                                                    item_id,
+                                                                                    kanji_core::SkillTrack::ContextReading,
+                                                                                )),
+                                                                            });
+                                                                        } else {
+                                                                            state.route.set(AppRoute::Learn {
+                                                                                item_id,
+                                                                                in_session: false,
+                                                                            });
+                                                                        }
+                                                                    },
+                                                                    div { class: "row-line",
+                                                                        span { class: "jp", lang: "ja", style: "font-weight: 600;", "{entry.literal}" }
+                                                                        span { class: "caption quiet jp", lang: "ja", "{entry.primary_reading}" }
+                                                                    }
+                                                                    span { class: "caption muted", "{entry.primary_meaning}" }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

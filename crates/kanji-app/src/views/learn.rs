@@ -125,7 +125,7 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
         item.stage.label().to_string()
     };
 
-    let example_count = item.sentences.len().min(3);
+    let example_count = item.sentences.len().min(6);
     let active_sent_idx = (*sentence_idx.read()).min(example_count.saturating_sub(1));
     let active_sentence = item.sentences.get(active_sent_idx).cloned();
 

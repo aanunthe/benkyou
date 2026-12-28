@@ -160,6 +160,15 @@ fn run() -> Result<(), String> {
         items_by_level.get_mut(&lvl).unwrap().push(item);
     }
 
+    let vocab_items = corpus.pick_core_vocab_items(&jlpt_map, &mut next_id, &mut next_sent_id);
+    println!(
+        "    built {} JLPT N5-N1 core vocabulary items from JMdict",
+        vocab_items.len()
+    );
+    for (lvl, item) in vocab_items {
+        items_by_level.get_mut(&lvl).unwrap().push(item);
+    }
+
     if !missing_strokes.is_empty() {
         eprintln!(
             "WARNING: {} kanji lacked KanjiVG strokes: {:?}",
@@ -208,6 +217,16 @@ fn run() -> Result<(), String> {
             }
             for comp in &it.components {
                 for c in comp.chars() {
+                    charset.insert(c);
+                }
+            }
+            if let Some(f) = &it.formation {
+                for c in f.chars() {
+                    charset.insert(c);
+                }
+            }
+            for d in &it.distractors {
+                for c in d.chars() {
                     charset.insert(c);
                 }
             }

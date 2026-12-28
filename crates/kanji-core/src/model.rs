@@ -211,6 +211,8 @@ pub enum ItemKind {
     /// Reading/discrimination drill (dakuten, handakuten, yoon, sokuon, confusable pairs) in real words.
     KanaDrill,
     Kanji,
+    /// Contextual JLPT core vocabulary compound (JMdict + JmdictFurigana).
+    Vocab,
     /// Contextual JLPT grammar pattern & particle cloze drill.
     Grammar,
 }
@@ -424,7 +426,7 @@ pub struct CurriculumManifest {
 }
 
 impl CurriculumManifest {
-    pub const CURRENT_SCHEMA: u32 = 2;
+    pub const CURRENT_SCHEMA: u32 = 3;
 
     pub fn entries_in_stage(&self, stage: CurriculumStage) -> Vec<&ManifestEntry> {
         let mut list: Vec<&ManifestEntry> =

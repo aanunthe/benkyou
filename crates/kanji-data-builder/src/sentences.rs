@@ -294,7 +294,7 @@ pub fn build_sentence_corpus(
                                     for ch in keb.chars() {
                                         if target_kanji.contains(&ch) && seen.insert(ch) {
                                             let list = compounds_by_kanji.entry(ch).or_default();
-                                            if list.len() < 12 {
+                                            if list.len() < 24 {
                                                 list.push((keb.clone(), entry.clone()));
                                             }
                                         }
@@ -349,7 +349,7 @@ impl SentenceCorpus {
         fallback_meaning: &str,
         next_sent_id: &mut u32,
     ) -> Vec<ContextualSentence> {
-        let max_count = 4usize;
+        let max_count = 6usize;
         let mut candidates: Vec<(i32, usize)> = Vec::new();
         if let Some(indices) = self.examples_by_kanji.get(&ch) {
             for &idx in indices {
@@ -409,7 +409,7 @@ impl SentenceCorpus {
                 let mut sorted = compounds.clone();
                 sorted.sort_by_key(|(w, e)| (e.priority_rank, w.chars().count()));
                 for (word, entry) in sorted {
-                    if picked.len() >= 3 {
+                    if picked.len() >= 4 {
                         break;
                     }
                     if !seen_texts.insert(word.clone()) {
@@ -481,6 +481,146 @@ impl SentenceCorpus {
             tokens,
             is_compound_fallback: false,
         }
+    }
+
+    /// Selects level-appropriate high-frequency JMdict core vocabulary compounds (`ItemKind::Vocab`),
+    /// strictly classified by the hardest constituent kanji's JLPT tier so N5 vocab never leaks
+    /// harder kanji. Attaches real JMdict example sentences when available.
+    pub fn pick_core_vocab_items(
+        &self,
+        jlpt_map: &HashMap<char, JlptLevel>,
+        next_id: &mut u32,
+        next_sent_id: &mut u32,
+    ) -> Vec<(JlptLevel, kanji_core::StudyItem)> {
+        let mut ex_by_word: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (idx, ex) in self.examples.iter().enumerate() {
+            if !ex.ex_text.is_empty() && ex.jp.contains(&ex.ex_text) {
+                ex_by_word.entry(ex.ex_text.as_str()).or_default().push(idx);
+            }
+        }
+
+        let mut by_level: HashMap<JlptLevel, Vec<(u8, usize, &str, &LexEntry)>> = HashMap::new();
+        for (word, entry) in &self.lexicon {
+            let len = word.chars().count();
+            if !(2..=5).contains(&len) || entry.priority_rank > 2 || entry.gloss.is_empty() {
+                continue;
+            }
+            // Require at least 1 kanji and every kanji present in Waller's JLPT map.
+            let mut max_lvl: Option<JlptLevel> = None;
+            let mut all_valid = true;
+            for ch in word.chars() {
+                if is_kanji(ch) {
+                    if let Some(&l) = jlpt_map.get(&ch) {
+                        max_lvl = Some(max_lvl.map_or(l, |cur| cur.max(l)));
+                    } else {
+                        all_valid = false;
+                        break;
+                    }
+                }
+            }
+            if !all_valid {
+                continue;
+            }
+            let Some(lvl) = max_lvl else {
+                continue;
+            };
+            let has_ex = usize::from(!ex_by_word.contains_key(word.as_str()));
+            by_level
+                .entry(lvl)
+                .or_default()
+                .push((entry.priority_rank, has_ex, word.as_str(), entry));
+        }
+
+        let mut out = Vec::new();
+        for lvl in JlptLevel::ALL {
+            let cap = match lvl {
+                JlptLevel::N5 => 80usize,
+                JlptLevel::N4 => 100usize,
+                JlptLevel::N3 | JlptLevel::N2 | JlptLevel::N1 => 120usize,
+            };
+            let stage = match lvl {
+                JlptLevel::N5 => kanji_core::CurriculumStage::N5Kanji,
+                JlptLevel::N4 => kanji_core::CurriculumStage::N4Kanji,
+                JlptLevel::N3 => kanji_core::CurriculumStage::N3Kanji,
+                JlptLevel::N2 => kanji_core::CurriculumStage::N2Kanji,
+                JlptLevel::N1 => kanji_core::CurriculumStage::N1Kanji,
+            };
+            let Some(mut candidates) = by_level.remove(&lvl) else {
+                continue;
+            };
+            candidates.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)).then_with(|| a.2.cmp(b.2)));
+
+            let mut order_idx = 20_000u16;
+            for (_, _, word, entry) in candidates.into_iter().take(cap) {
+                let first_kanji = word.chars().find(|&c| is_kanji(c)).unwrap_or('日');
+                let mut sentences = Vec::new();
+                if let Some(ex_idxs) = ex_by_word.get(word) {
+                    let mut seen_jp = HashSet::new();
+                    for &ei in ex_idxs {
+                        if sentences.len() >= 2 {
+                            break;
+                        }
+                        let ex = &self.examples[ei];
+                        if seen_jp.insert(ex.jp.as_str()) {
+                            sentences.push(self.materialize_example(
+                                ex,
+                                first_kanji,
+                                &entry.reading,
+                                &entry.gloss,
+                                next_sent_id,
+                            ));
+                        }
+                    }
+                }
+                if sentences.is_empty() {
+                    let sid = *next_sent_id;
+                    *next_sent_id += 1;
+                    sentences.push(ContextualSentence {
+                        id: sid,
+                        jp_text: word.to_string(),
+                        en_text: entry.gloss.clone(),
+                        target_reading: entry.reading.clone(),
+                        target_meaning: entry.gloss.clone(),
+                        tokens: vec![SentenceToken {
+                            surface: word.to_string(),
+                            reading: Some(entry.reading.clone()),
+                            gloss: Some(entry.gloss.clone()),
+                            is_target: true,
+                        }],
+                        is_compound_fallback: true,
+                    });
+                }
+
+                let id = kanji_core::ItemId::new(*next_id);
+                *next_id += 1;
+                out.push((
+                    lvl,
+                    kanji_core::StudyItem {
+                        id,
+                        literal: word.to_string(),
+                        stage,
+                        kind: kanji_core::ItemKind::Vocab,
+                        onyomi: Vec::new(),
+                        kunyomi: vec![entry.reading.clone()],
+                        meanings: vec![entry.gloss.clone()],
+                        radical: None,
+                        radical_number: None,
+                        components: Vec::new(),
+                        stroke_count: 0,
+                        frequency: Some(entry.priority_rank as u16),
+                        grade: None,
+                        strokes: Vec::new(),
+                        sentences,
+                        confusable_notes: None,
+                        formation: None,
+                        distractors: Vec::new(),
+                        order_index: order_idx,
+                    },
+                ));
+                order_idx = order_idx.saturating_add(1);
+            }
+        }
+        out
     }
 
     fn tokenize_sentence(

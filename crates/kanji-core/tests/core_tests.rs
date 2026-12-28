@@ -250,6 +250,33 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
     assert_eq!(count_kind(CurriculumStage::N2Kanji, ItemKind::Kanji), 367);
     assert_eq!(count_kind(CurriculumStage::N1Kanji, ItemKind::Kanji), 1232);
 
+    // Verify expanded kana drills & JMdict core vocabulary bank.
+    let drill_count = manifest
+        .entries
+        .iter()
+        .filter(|e| e.kind == ItemKind::KanaDrill)
+        .count();
+    assert!(drill_count >= 70, "expected >=70 kana drills, got {drill_count}");
+
+    let vocab_count = manifest
+        .entries
+        .iter()
+        .filter(|e| e.kind == ItemKind::Vocab)
+        .count();
+    assert!(vocab_count >= 500, "expected >=500 vocab items, got {vocab_count}");
+    assert!(
+        manifest.total_sentences >= 12_000,
+        "expected >=12000 contextual examples, got {}",
+        manifest.total_sentences
+    );
+    for v in items.values().filter(|it| it.kind == ItemKind::Vocab) {
+        assert!(!v.has_writing_track(), "vocab {} must not have writing track", v.literal);
+        assert_eq!(v.primary_track(), SkillTrack::ContextReading);
+        assert!(!v.primary_reading().is_empty(), "vocab {} missing reading", v.literal);
+        assert!(!v.primary_meaning().is_empty(), "vocab {} missing meaning", v.literal);
+        assert!(!v.sentences.is_empty(), "vocab {} missing sentence/gloss", v.literal);
+    }
+
     // Verify open-source JLPT N5-N1 grammar curriculum (160 items, 2 cloze examples each).
     let grammar_count = manifest
         .entries

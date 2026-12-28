@@ -304,7 +304,11 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
             } else if track == SkillTrack::Grammar {
                 // Interactive JLPT Grammar Cloze drill (4 choices OR romaji/kana typing)
                 {
-                    let sentence = item.sentences.first().cloned();
+                    let sentence = if item.sentences.is_empty() {
+                        None
+                    } else {
+                        Some(item.sentences[(card_prog.reps as usize) % item.sentences.len()].clone())
+                    };
                     let expected_answer = sentence
                         .as_ref()
                         .map(|s| s.target_reading.clone())
@@ -456,7 +460,11 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
             } else {
                 // Contextual sentence reading recall
                 {
-                    let sentence = item.sentences.first().cloned();
+                    let sentence = if item.sentences.is_empty() {
+                        None
+                    } else {
+                        Some(item.sentences[(card_prog.reps as usize) % item.sentences.len()].clone())
+                    };
                     let expected_reading = sentence
                         .as_ref()
                         .map(|s| s.target_reading.clone())
