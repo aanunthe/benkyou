@@ -1396,6 +1396,83 @@ fn reading_comprehension_passages_and_speed_tracking() {
 }
 
 #[test]
+fn counter_drill_euphony_and_scoping() {
+    use kanji_core::{build_counter_drill, CounterKind, COUNTER_ENTRIES};
+
+    assert!(
+        COUNTER_ENTRIES.len() >= 110,
+        "expected >=110 counter entries, got {}",
+        COUNTER_ENTRIES.len()
+    );
+    let mut seen = std::collections::HashSet::new();
+    let mut covered_kinds = std::collections::HashSet::new();
+    for e in COUNTER_ENTRIES {
+        assert!(
+            seen.insert((e.kind, e.number)),
+            "duplicate counter entry: {:?} {}",
+            e.kind,
+            e.number
+        );
+        covered_kinds.insert(e.kind);
+        assert!(!e.display.is_empty() && !e.kana.is_empty() && !e.note.is_empty());
+    }
+    assert_eq!(covered_kinds.len(), CounterKind::ALL.len());
+
+    // Exact sound-change euphony checks.
+    let find_kana = |kind, num| {
+        COUNTER_ENTRIES
+            .iter()
+            .find(|e| e.kind == kind && e.number == num)
+            .unwrap()
+            .kana
+    };
+    assert_eq!(find_kana(CounterKind::Hon, 1), "いっぽん");
+    assert_eq!(find_kana(CounterKind::Hon, 3), "さんぼん");
+    assert_eq!(find_kana(CounterKind::Hon, 6), "ろっぽん");
+    assert_eq!(find_kana(CounterKind::Hon, 10), "じゅっぽん");
+    assert_eq!(find_kana(CounterKind::Hiki, 1), "いっぴき");
+    assert_eq!(find_kana(CounterKind::Hiki, 3), "さんびき");
+    assert_eq!(find_kana(CounterKind::Hiki, 6), "ろっぴき");
+    assert_eq!(find_kana(CounterKind::Hai, 1), "いっぱい");
+    assert_eq!(find_kana(CounterKind::Hai, 3), "さんばい");
+    assert_eq!(find_kana(CounterKind::Nin, 4), "よにん");
+    assert_eq!(find_kana(CounterKind::Ji, 4), "よじ");
+    assert_eq!(find_kana(CounterKind::Ji, 9), "くじ");
+    assert_eq!(find_kana(CounterKind::Fun, 1), "いっぷん");
+    assert_eq!(find_kana(CounterKind::Fun, 3), "さんぷん");
+    assert_eq!(find_kana(CounterKind::En, 300), "さんびゃくえん");
+    assert_eq!(find_kana(CounterKind::En, 600), "ろっぴゃくえん");
+    assert_eq!(find_kana(CounterKind::En, 3000), "さんぜんえん");
+    assert_eq!(find_kana(CounterKind::KaiFloor, 3), "さんがい");
+    assert_eq!(find_kana(CounterKind::KaiTimes, 3), "さんかい");
+    assert_eq!(find_kana(CounterKind::Nichi, 1), "ついたち");
+    assert_eq!(find_kana(CounterKind::Nichi, 2), "ふつか");
+    assert_eq!(find_kana(CounterKind::Nichi, 14), "じゅうよっか");
+    assert_eq!(find_kana(CounterKind::Nichi, 20), "はつか");
+    assert_eq!(find_kana(CounterKind::Nichi, 24), "にじゅうよっか");
+
+    // N5 scoping & romaji/hiragana/alt matching.
+    let n5 = build_counter_drill(JlptLevel::N5, 101, 20);
+    assert_eq!(n5.len(), 20);
+    assert!(n5.iter().all(|p| p.level == JlptLevel::N5));
+    let n4 = build_counter_drill(JlptLevel::N4, 202, 200);
+    assert_eq!(n4.len(), COUNTER_ENTRIES.len());
+    let sample_hon1 = n4
+        .iter()
+        .find(|p| p.kind == CounterKind::Hon && p.number == 1)
+        .unwrap();
+    assert!(sample_hon1.matches_input("ippon"));
+    assert!(sample_hon1.matches_input("いっぽん"));
+    assert!(!sample_hon1.matches_input("ichihon"));
+    let sample_floor3 = n4
+        .iter()
+        .find(|p| p.kind == CounterKind::KaiFloor && p.number == 3)
+        .unwrap();
+    assert!(sample_floor3.matches_input("sangai"));
+    assert!(sample_floor3.matches_input("sankai"));
+}
+
+#[test]
 fn full_corpus_stress_and_legacy_backup_compat() {
     use kanji_core::{AdaptiveProfile, BackupSnapshot};
 

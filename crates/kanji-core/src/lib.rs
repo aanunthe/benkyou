@@ -5,6 +5,7 @@ pub mod adaptive;
 pub mod backup;
 pub mod confusables;
 pub mod conjugation;
+pub mod counters;
 pub mod exam;
 pub mod model;
 pub mod pack;
@@ -28,6 +29,9 @@ pub use conjugation::{
     build_transitivity_drill, conjugate, ConjugationForm, ConjugationPrompt, ConjugationResult,
     KeigoEntry, KeigoPrompt, KeigoRegister, Lexeme, TransitivityPair, TransitivityPrompt,
     WordClass, KEIGO_BANK, LEXEME_BANK, TRANSITIVITY_PAIRS,
+};
+pub use counters::{
+    build_counter_drill, CounterEntry, CounterKind, CounterPrompt, COUNTER_ENTRIES,
 };
 pub use exam::{
     ExamAttemptRecord, ExamGrade, ExamItemResult, MasteryExamItem, MasteryExamSession,
