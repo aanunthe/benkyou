@@ -5,9 +5,9 @@ use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::srs::format_interval_days;
 use kanji_core::{
-    build_peer_distractors, evaluate_stroke, reading_matches, romaji_to_hiragana, CardKey,
-    CardProgress, ItemId, RecallAngle, ReviewRating, SessionCardKind, SkillTrack, SrsEngine,
-    WritingScaffold,
+    build_peer_distractors, evaluate_stroke, reading_matches, reading_matches_any,
+    romaji_to_hiragana, CardKey, CardProgress, ItemId, ItemKind, RecallAngle, ReviewRating,
+    SessionCardKind, SkillTrack, SrsEngine, WritingScaffold,
 };
 
 #[component]
@@ -480,8 +480,15 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                 // Reverse active recall: English meaning -> Japanese reading (romaji or kana)
                 {
                     let expected_reading = item.primary_reading();
+                    let valid_readings = item.all_valid_readings();
+                    let valid_for_submit = if valid_readings.is_empty() {
+                        vec![expected_reading.clone()]
+                    } else {
+                        valid_readings.clone()
+                    };
+                    let kun_line = item.kunyomi.join(", ");
+                    let on_line = item.onyomi.join(", ");
                     let preview_kana = romaji_to_hiragana(&reading_input.read());
-                    let exp_for_submit = expected_reading.clone();
                     let is_rev = *revealed.read();
                     let example = item.sentences.first().cloned();
                     let suggested = match *check_status.read() {
@@ -505,7 +512,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                     class: "stack-sm",
                                     onsubmit: move |e| {
                                         e.prevent_default();
-                                        let ok = reading_matches(&reading_input.read(), &exp_for_submit);
+                                        let ok = reading_matches_any(&reading_input.read(), &valid_for_submit);
                                         check_status.set(Some(ok));
                                         revealed.set(true);
                                     },
@@ -532,7 +539,11 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                     div {
                                         class: if ok { "notice ok" } else { "notice error" },
                                         if ok {
-                                            "Correct: {item.literal} ({expected_reading})"
+                                            if valid_readings.len() > 1 {
+                                                "Correct: {preview_kana} ({item.literal})"
+                                            } else {
+                                                "Correct: {item.literal} ({expected_reading})"
+                                            }
                                         } else {
                                             "You entered {preview_kana}. Expected {expected_reading} ({item.literal})."
                                         }
@@ -541,7 +552,23 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                 div { class: "stack-xs",
                                     div { class: "row-line",
                                         strong { class: "jp", lang: "ja", style: "font-size: 1.6rem;", "{item.literal}" }
-                                        span { class: "jp muted", lang: "ja", "{expected_reading}" }
+                                        if valid_readings.len() <= 1 {
+                                            span { class: "jp muted", lang: "ja", "{expected_reading}" }
+                                        }
+                                    }
+                                    if valid_readings.len() > 1 {
+                                        if !kun_line.is_empty() {
+                                            div { class: "caption muted jp", lang: "ja",
+                                                span { class: "quiet", style: "margin-right: 6px; font-family: var(--font-ui);", "kun" }
+                                                "{kun_line}"
+                                            }
+                                        }
+                                        if !on_line.is_empty() {
+                                            div { class: "caption muted jp", lang: "ja",
+                                                span { class: "quiet", style: "margin-right: 6px; font-family: var(--font-ui);", "on" }
+                                                "{on_line}"
+                                            }
+                                        }
                                     }
                                     if let Some(sent) = example {
                                         div { class: "caption muted jp", lang: "ja", "{sent.jp_text}" }
@@ -670,9 +697,15 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                         .map(|s| s.target_reading.clone())
                         .filter(|r| !r.is_empty())
                         .unwrap_or_else(|| item.primary_reading());
+                    let valid_readings = item.all_valid_readings();
+                    let kun_line = item.kunyomi.join(", ");
+                    let on_line = item.onyomi.join(", ");
                     let preview_kana = romaji_to_hiragana(&reading_input.read());
                     let exp_for_submit = expected_reading.clone();
                     let is_rev = *revealed.read();
+                    let is_alt_valid = !matches!(*check_status.read(), Some(true))
+                        && item.kind == ItemKind::Kanji
+                        && reading_matches_any(&reading_input.read(), &valid_readings);
                     let suggested = match *check_status.read() {
                         Some(true) => ReviewRating::Good,
                         Some(false) => ReviewRating::Again,
@@ -726,6 +759,8 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                         class: if ok { "notice ok" } else { "notice error" },
                                         if ok {
                                             "Correct: {expected_reading}"
+                                        } else if is_alt_valid {
+                                            "Valid reading for {item.literal}, but in this word it reads {expected_reading}."
                                         } else {
                                             "You entered {preview_kana}. Expected {expected_reading}."
                                         }
@@ -740,6 +775,17 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                     }
                                     if let Some(sent) = sentence {
                                         div { class: "body-sm muted", "{sent.en_text}" }
+                                    }
+                                    if item.kind == ItemKind::Kanji && valid_readings.len() > 1 {
+                                        div { class: "caption quiet jp", lang: "ja",
+                                            if !kun_line.is_empty() && !on_line.is_empty() {
+                                                "kun: {kun_line}  ·  on: {on_line}"
+                                            } else if !kun_line.is_empty() {
+                                                "kun: {kun_line}"
+                                            } else {
+                                                "on: {on_line}"
+                                            }
+                                        }
                                     }
                                     if let Some(note) = item
                                         .confusable_notes

@@ -186,6 +186,15 @@ pub fn reading_matches(user_input: &str, expected_kana: &str) -> bool {
     !u.is_empty() && u == e
 }
 
+/// Returns true if user input matches any reading in `expected_readings`.
+pub fn reading_matches_any(user_input: &str, expected_readings: &[String]) -> bool {
+    let u = normalize_reading(user_input);
+    if u.is_empty() {
+        return false;
+    }
+    expected_readings.iter().any(|r| normalize_reading(r) == u)
+}
+
 fn is_vowel_or_y(c: char) -> bool {
     matches!(c, 'a' | 'i' | 'u' | 'e' | 'o' | 'y')
 }
@@ -253,6 +262,20 @@ fn match_3(s: &str) -> Option<&'static str> {
         "xyo" | "lyo" => "ょ",
         "xtu" | "ltu" => "っ",
         "dzu" => "づ",
+        "thi" => "てぃ",
+        "dhi" => "でぃ",
+        "thu" => "てゅ",
+        "dhu" => "でゅ",
+        "twu" => "とぅ",
+        "dwu" => "どぅ",
+        "wha" => "うぁ",
+        "whi" => "うぃ",
+        "whe" => "うぇ",
+        "who" => "うぉ",
+        "tsa" => "つぁ",
+        "tsi" => "つぃ",
+        "tse" => "つぇ",
+        "tso" => "つぉ",
         _ => return None,
     };
     Some(kana)

@@ -380,6 +380,20 @@ impl StudyItem {
         String::new()
     }
 
+    /// Returns all non-empty kun'yomi and on'yomi readings, deduplicated by normalized hiragana.
+    pub fn all_valid_readings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        for r in self.kunyomi.iter().chain(&self.onyomi) {
+            let norm = crate::romaji::normalize_reading(r);
+            if !norm.is_empty() && !seen.contains(&norm) {
+                seen.push(norm);
+                out.push(r.clone());
+            }
+        }
+        out
+    }
+
     pub fn primary_meaning(&self) -> &str {
         self.meanings.first().map(String::as_str).unwrap_or("")
     }

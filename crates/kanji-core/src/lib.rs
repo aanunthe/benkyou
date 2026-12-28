@@ -41,8 +41,8 @@ pub use planner::{
     PlanProjection, StageMilestone,
 };
 pub use romaji::{
-    hiragana_to_katakana, katakana_to_hiragana, reading_matches, romaji_to_hiragana,
-    romaji_to_katakana,
+    hiragana_to_katakana, katakana_to_hiragana, normalize_reading, reading_matches,
+    reading_matches_any, romaji_to_hiragana, romaji_to_katakana,
 };
 pub use session::{
     build_peer_distractors, build_today_session, DailySessionPlan, RecallAngle, SessionCard,

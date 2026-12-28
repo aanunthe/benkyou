@@ -385,17 +385,89 @@ pub fn build_sentence_corpus(
 
 impl SentenceCorpus {
     /// Selects up to `max_count` level-appropriate contextual sentences for `ch` at `level`,
-    /// tokenizing every sentence for 100% offline tap-any-word glosses.
+    /// greedily maximizing kun'yomi + on'yomi reading diversity and tokenizing every sentence
+    /// for 100% offline tap-any-word glosses.
+    #[allow(clippy::too_many_arguments)]
     pub fn pick_sentences_for_kanji(
         &self,
         ch: char,
         level: JlptLevel,
         jlpt_map: &HashMap<char, JlptLevel>,
+        onyomi: &[String],
+        kunyomi: &[String],
         fallback_reading: &str,
         fallback_meaning: &str,
         next_sent_id: &mut u32,
     ) -> Vec<ContextualSentence> {
         let max_count = 6usize;
+
+        let clean_hira = |s: &str| -> String {
+            kanji_core::katakana_to_hiragana(s)
+                .chars()
+                .filter(|c| !matches!(c, '-' | '.' | ' ' | '\u{3000}' | '・'))
+                .collect()
+        };
+
+        let mut on_stems: Vec<String> = Vec::new();
+        for r in onyomi {
+            let st = clean_hira(r);
+            if !st.is_empty() && !on_stems.contains(&st) {
+                on_stems.push(st);
+            }
+        }
+        let mut kun_stems: Vec<String> = Vec::new();
+        let mut kun_fulls: Vec<String> = Vec::new();
+        for r in kunyomi {
+            let before_dot = r.split('.').next().unwrap_or(r);
+            let st = clean_hira(before_dot);
+            let full = clean_hira(r);
+            if !st.is_empty() && !kun_stems.contains(&st) {
+                kun_stems.push(st);
+            }
+            if !full.is_empty() && !kun_fulls.contains(&full) {
+                kun_fulls.push(full);
+            }
+        }
+
+        let classify = |surface: &str, rd_hira: &str| -> (Option<usize>, Option<usize>, bool, bool) {
+            if rd_hira.is_empty() {
+                return (None, None, false, false);
+            }
+            let is_compound = surface.chars().filter(|&c| is_kanji(c)).count() >= 2;
+            let has_okuri = surface.contains(ch) && surface.chars().any(is_hiragana);
+            let on_idx = on_stems.iter().position(|st| {
+                if st.chars().count() == 1 {
+                    is_compound && rd_hira.contains(st.as_str()) || rd_hira == *st
+                } else {
+                    rd_hira.contains(st.as_str())
+                }
+            });
+            let kun_idx = kun_fulls
+                .iter()
+                .position(|full| rd_hira == *full || (!is_compound && rd_hira.contains(full.as_str())))
+                .or_else(|| {
+                    kun_stems.iter().position(|st| {
+                        let single_ok = st.chars().count() > 1 || has_okuri || (!is_compound && rd_hira == *st);
+                        (!is_compound || has_okuri) && single_ok && rd_hira.contains(st.as_str())
+                    })
+                });
+            let is_on = on_idx.is_some();
+            let is_kun = kun_idx.is_some();
+            (on_idx, kun_idx, is_on, is_kun)
+        };
+
+        struct CandMeta {
+            idx: usize,
+            base_score: i32,
+            rd_hira: String,
+            target_key: String,
+            anchored: bool,
+            on_idx: Option<usize>,
+            kun_idx: Option<usize>,
+            is_on: bool,
+            is_kun: bool,
+        }
+
         let mut candidates: Vec<(i32, usize)> = Vec::new();
         if let Some(indices) = self.examples_by_kanji.get(&ch) {
             for &idx in indices {
@@ -406,45 +478,166 @@ impl SentenceCorpus {
         }
         candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
-        let mut picked = Vec::with_capacity(max_count);
-        let mut seen_texts: HashSet<String> = HashSet::new();
-        let mut seen_targets: HashSet<String> = HashSet::new();
+        let metas: Vec<CandMeta> = candidates
+            .iter()
+            .take(60)
+            .map(|&(base_score, idx)| {
+                let ex = &self.examples[idx];
+                let anchored = ex.ex_text.contains(ch);
+                let target_key = if anchored {
+                    ex.ex_text.clone()
+                } else {
+                    String::new()
+                };
+                let rd_hira = clean_hira(&ex.target_reading);
+                let (on_idx, kun_idx, is_on, is_kun) = classify(&target_key, &rd_hira);
+                CandMeta {
+                    idx,
+                    base_score,
+                    rd_hira,
+                    target_key,
+                    anchored,
+                    on_idx,
+                    kun_idx,
+                    is_on,
+                    is_kun,
+                }
+            })
+            .collect();
 
-        // First pass: prefer distinct target words/readings for variety.
-        for &(_, idx) in &candidates {
-            if picked.len() >= max_count {
+        let mut picked: Vec<ContextualSentence> = Vec::with_capacity(max_count);
+        let mut used = vec![false; metas.len()];
+        let mut seen_texts: HashSet<String> = HashSet::new();
+        let mut seen_readings: HashSet<String> = HashSet::new();
+        let mut seen_targets: HashSet<String> = HashSet::new();
+        let mut covered_on = false;
+        let mut covered_kun = false;
+        let mut covered_on_stems: HashSet<usize> = HashSet::new();
+        let mut covered_kun_stems: HashSet<usize> = HashSet::new();
+
+        while picked.len() < max_count {
+            let mut best: Option<(i32, usize)> = None;
+            for (mi, m) in metas.iter().enumerate() {
+                if used[mi] {
+                    continue;
+                }
+                let ex = &self.examples[m.idx];
+                if seen_texts.contains(&ex.jp) {
+                    used[mi] = true;
+                    continue;
+                }
+                let mut score = m.base_score;
+                if (m.is_on && !covered_on && !on_stems.is_empty())
+                    || (m.is_kun && !covered_kun && !kun_stems.is_empty())
+                {
+                    score += 50;
+                }
+                if m.on_idx.is_some_and(|i| !covered_on_stems.contains(&i))
+                    || m.kun_idx.is_some_and(|i| !covered_kun_stems.contains(&i))
+                {
+                    score += 32;
+                }
+                if !m.rd_hira.is_empty() && !seen_readings.contains(&m.rd_hira) {
+                    score += 24;
+                }
+                if !m.target_key.is_empty() && !seen_targets.contains(&m.target_key) {
+                    score += 14;
+                }
+                if !m.anchored && picked.len() >= 2 {
+                    score -= 20;
+                }
+                if best.is_none_or(|(bs, _)| score > bs) {
+                    best = Some((score, mi));
+                }
+            }
+            let Some((_, pick_mi)) = best else {
                 break;
-            }
-            let ex = &self.examples[idx];
-            if !seen_texts.insert(ex.jp.clone()) {
-                continue;
-            }
-            if !ex.ex_text.contains(ch) && !seen_targets.is_empty() && picked.len() >= 2 {
-                continue;
-            }
-            let target_key = if ex.ex_text.contains(ch) {
-                ex.ex_text.as_str()
-            } else {
-                ""
             };
-            if !target_key.is_empty()
-                && !seen_targets.insert(target_key.to_string())
-                && candidates.len() > 8
-            {
-                continue;
+            used[pick_mi] = true;
+            let m = &metas[pick_mi];
+            let ex = &self.examples[m.idx];
+            seen_texts.insert(ex.jp.clone());
+            if !m.rd_hira.is_empty() {
+                seen_readings.insert(m.rd_hira.clone());
+            }
+            if !m.target_key.is_empty() {
+                seen_targets.insert(m.target_key.clone());
+            }
+            if m.is_on {
+                covered_on = true;
+                if let Some(i) = m.on_idx {
+                    covered_on_stems.insert(i);
+                }
+            }
+            if m.is_kun {
+                covered_kun = true;
+                if let Some(i) = m.kun_idx {
+                    covered_kun_stems.insert(i);
+                }
             }
             picked.push(self.materialize_example(ex, ch, fallback_reading, fallback_meaning, next_sent_id));
         }
 
-        // Second pass if diversity filter left < max_count.
-        if picked.len() < max_count {
-            for &(_, idx) in &candidates {
-                if picked.len() >= max_count {
-                    break;
-                }
-                let ex = &self.examples[idx];
-                if seen_texts.insert(ex.jp.clone()) {
-                    picked.push(self.materialize_example(ex, ch, fallback_reading, fallback_meaning, next_sent_id));
+        // If kanji has BOTH on'yomi and kun'yomi and one family still has 0 coverage,
+        // supplement with a high-priority JMdict compound covering the missing family.
+        if !on_stems.is_empty() && !kun_stems.is_empty() && (!covered_on || !covered_kun) {
+            if let Some(compounds) = self.compounds_by_kanji.get(&ch) {
+                let mut sorted = compounds.clone();
+                sorted.sort_by_key(|(w, e)| (e.priority_rank, w.chars().count()));
+                for (word, entry) in sorted {
+                    if entry.priority_rank > 2
+                        || word.chars().count() > 4
+                        || seen_texts.contains(&word)
+                    {
+                        continue;
+                    }
+                    let rd_hira = clean_hira(&entry.reading);
+                    let (_, _, c_on, c_kun) = classify(&word, &rd_hira);
+                    let fills_gap = (!covered_on && c_on) || (!covered_kun && c_kun);
+                    if !fills_gap {
+                        continue;
+                    }
+                    let id = *next_sent_id;
+                    *next_sent_id += 1;
+                    let comp_sent = ContextualSentence {
+                        id,
+                        jp_text: word.clone(),
+                        en_text: entry.gloss.clone(),
+                        target_reading: entry.reading.clone(),
+                        target_meaning: entry.gloss.clone(),
+                        tokens: vec![SentenceToken {
+                            surface: word.clone(),
+                            reading: Some(entry.reading),
+                            gloss: Some(entry.gloss),
+                            is_target: true,
+                        }],
+                        is_compound_fallback: true,
+                    };
+                    seen_texts.insert(word);
+                    if picked.len() < max_count {
+                        picked.push(comp_sent);
+                    } else {
+                        // Replace the last entry whose normalized target_reading is duplicated.
+                        let mut counts: HashMap<String, usize> = HashMap::new();
+                        for s in &picked {
+                            *counts.entry(clean_hira(&s.target_reading)).or_insert(0) += 1;
+                        }
+                        if let Some(pos) = picked
+                            .iter()
+                            .rposition(|s| counts.get(&clean_hira(&s.target_reading)).copied().unwrap_or(0) >= 2)
+                        {
+                            picked[pos] = comp_sent;
+                        }
+                    }
+                    if c_on {
+                        covered_on = true;
+                    }
+                    if c_kun {
+                        covered_kun = true;
+                    }
+                    if covered_on && covered_kun {
+                        break;
+                    }
                 }
             }
         }

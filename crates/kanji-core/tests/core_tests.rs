@@ -66,7 +66,18 @@ fn romaji_to_kana_comprehensive() {
     assert!(reading_matches("TABERU", "タベル"));
     assert!(reading_matches("た.べる", "たべる"));
     assert!(reading_matches("ko-hi-", "コーヒー"));
+    assert!(reading_matches("pa-thi-", "パーティー"));
+    assert!(reading_matches("dhina-", "ディナー"));
+    assert!(reading_matches("who-ta-", "ウォーター"));
+    assert!(reading_matches("tsua-", "ツアー"));
     assert!(!reading_matches("nomu", "たべる"));
+
+    let multi = vec!["にち".to_string(), "じつ".to_string(), "ひ".to_string()];
+    assert!(kanji_core::reading_matches_any("にち", &multi));
+    assert!(kanji_core::reading_matches_any("じつ", &multi));
+    assert!(kanji_core::reading_matches_any("hi", &multi));
+    assert!(!kanji_core::reading_matches_any("みず", &multi));
+    assert!(!kanji_core::reading_matches_any("", &multi));
 }
 
 #[test]
@@ -461,6 +472,59 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
     let wild = vec![[0.05, 0.95], [0.15, 0.92], [0.25, 0.98], [0.95, 0.05]];
     let ev_wild = evaluate_stroke(&wild, &ichi.strokes, 0, WritingScaffold::BlankRecall);
     assert!(!ev_wild.accepted);
+
+    // Verify kanji reading diversity across iconic multi-reading kanji & overall dual-reading corpus.
+    for glyph in ["日", "生", "行", "上", "下", "大", "人", "食", "見", "出"] {
+        let k = items
+            .values()
+            .find(|it| it.kind == ItemKind::Kanji && it.literal == glyph)
+            .unwrap_or_else(|| panic!("missing iconic kanji {glyph}"));
+        assert!(
+            k.all_valid_readings().len() >= 2,
+            "iconic kanji {glyph} expected >=2 valid readings"
+        );
+        let distinct_sent_readings: std::collections::HashSet<String> = k
+            .sentences
+            .iter()
+            .map(|s| kanji_core::normalize_reading(&s.target_reading))
+            .filter(|r| !r.is_empty())
+            .collect();
+        assert!(
+            distinct_sent_readings.len() >= 2,
+            "iconic kanji {glyph} expected >=2 distinct sentence readings, got {:?}",
+            distinct_sent_readings
+        );
+    }
+
+    let mut dual_total = 0usize;
+    let mut dual_diverse = 0usize;
+    for k in items.values().filter(|it| {
+        it.kind == ItemKind::Kanji
+            && !it.onyomi.is_empty()
+            && !it.kunyomi.is_empty()
+            && it.sentences.len() >= 3
+    }) {
+        dual_total += 1;
+        let distinct: std::collections::HashSet<String> = k
+            .sentences
+            .iter()
+            .map(|s| kanji_core::normalize_reading(&s.target_reading))
+            .filter(|r| !r.is_empty())
+            .collect();
+        if distinct.len() >= 2 {
+            dual_diverse += 1;
+        }
+    }
+    let ratio = if dual_total == 0 {
+        0.0
+    } else {
+        dual_diverse as f64 / dual_total as f64
+    };
+    assert!(
+        ratio >= 0.70,
+        "expected >=70% dual-reading kanji to cover >=2 distinct readings, got {dual_diverse}/{dual_total} ({:.1}%)",
+        ratio * 100.0
+    );
 }
 
 #[test]

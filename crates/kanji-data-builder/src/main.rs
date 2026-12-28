@@ -111,6 +111,8 @@ fn run() -> Result<(), String> {
                 ch,
                 lvl,
                 &jlpt_map,
+                &dict.onyomi,
+                &dict.kunyomi,
                 fallback_reading,
                 fallback_meaning,
                 &mut next_sent_id,

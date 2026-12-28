@@ -4,7 +4,8 @@ use crate::state::{AppRoute, AppState};
 use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
-    evaluate_stroke, ItemId, JlptLevel, SessionCardKind, SkillTrack, StudyItem, WritingScaffold,
+    evaluate_stroke, normalize_reading, ItemId, ItemKind, JlptLevel, SessionCardKind, SkillTrack,
+    StudyItem, WritingScaffold,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -128,6 +129,21 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
     let example_count = item.sentences.len().min(6);
     let active_sent_idx = (*sentence_idx.read()).min(example_count.saturating_sub(1));
     let active_sentence = item.sentences.get(active_sent_idx).cloned();
+    let distinct_readings = {
+        let mut seen = Vec::new();
+        for s in item.sentences.iter().take(example_count) {
+            let n = normalize_reading(&s.target_reading);
+            if !n.is_empty() && !seen.contains(&n) {
+                seen.push(n);
+            }
+        }
+        seen.len()
+    };
+    let context_label = if item.kind == ItemKind::Kanji && distinct_readings >= 2 {
+        format!("Context · {distinct_readings} readings")
+    } else {
+        "Example in context".to_string()
+    };
 
     let strokes_clone = item.strokes.clone();
     let item_good = item.clone();
@@ -372,7 +388,7 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                             div { class: "stack-xs",
                                 if example_count > 1 {
                                     div { class: "row-between",
-                                        span { class: "caption quiet", "Example in context" }
+                                        span { class: "caption quiet", "{context_label}" }
                                         div { class: "example-tabs",
                                             for ei in 0..example_count {
                                                 button {
