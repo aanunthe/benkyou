@@ -88,6 +88,7 @@ pub fn ReadingView(mut state: AppState) -> Element {
                 button {
                     r#type: "button",
                     class: "btn-text",
+                    "data-kbd": "esc",
                     onclick: move |_| state.route.set(AppRoute::Dashboard),
                     "Close"
                 }
@@ -222,6 +223,7 @@ pub fn ReadingView(mut state: AppState) -> Element {
                     button {
                         r#type: "button",
                         class: "btn btn-primary btn-block",
+                        "data-kbd": "enter",
                         onclick: move |_| {
                             let next_i = *idx.read() + 1;
                             idx.set(next_i);

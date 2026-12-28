@@ -1262,6 +1262,7 @@ textarea:focus-visible {
 }
 
 .rating-btn {
+  position: relative;
   appearance: none;
   border: 1px solid var(--border-strong);
   background: var(--btn-bg);
@@ -1308,6 +1309,23 @@ textarea:focus-visible {
 .rating-btn.again.suggested {
   border-color: var(--err);
   background: var(--err-soft);
+}
+
+.kbd-hint {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  font-size: 0.64rem;
+  font-weight: 500;
+  color: var(--ink-quiet);
+  line-height: 1;
+  pointer-events: none;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .kbd-hint {
+    display: none;
+  }
 }
 
 /* Inline notices */
@@ -1449,6 +1467,11 @@ textarea:focus-visible {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .grammar-choices,
+  .drill-row {
+    grid-template-columns: 1fr;
+  }
+
   .row-between,
   .row-line {
     flex-wrap: wrap;
@@ -1540,6 +1563,17 @@ textarea:focus-visible {
   .sheet-body {
     padding-top: calc(28px + var(--safe-top));
     gap: 28px;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --container-max: min(92vw, 960px);
+  }
+
+  .sheet-body.focus {
+    max-width: 780px;
+    margin-inline: auto;
   }
 }
 

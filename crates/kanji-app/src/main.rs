@@ -48,6 +48,43 @@ fn App() -> Element {
         }
     });
 
+    // Cross-platform desktop/web keyboard shortcuts (1-4 ratings, Enter advance, Escape close)
+    // guarded so typing inside inputs, textareas, selects, or IME composition is never intercepted.
+    use_effect(move || {
+        let _ = document::eval(
+            r#"
+if (!window.__benkyouKbd) {
+  window.__benkyouKbd = true;
+  window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+    const ae = document.activeElement;
+    const tag = ae ? ae.tagName : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (ae && ae.isContentEditable)) return;
+    if (e.key === "1" || e.key === "2" || e.key === "3" || e.key === "4") {
+      const el = document.querySelector('[data-kbd="' + e.key + '"]');
+      if (el && !el.disabled) {
+        e.preventDefault();
+        el.click();
+      }
+    } else if (e.key === "Enter" && tag !== "BUTTON" && tag !== "A") {
+      const el = document.querySelector('[data-kbd="enter"]') || document.querySelector(".rating-btn.suggested");
+      if (el && !el.disabled) {
+        e.preventDefault();
+        el.click();
+      }
+    } else if (e.key === "Escape") {
+      const el = document.querySelector('[data-kbd="esc"]');
+      if (el && !el.disabled) {
+        e.preventDefault();
+        el.click();
+      }
+    }
+  });
+}
+"#,
+        );
+    });
+
     let route = state.route.read().clone();
     let is_focus = route.is_focus_mode();
     let banner = state.status_banner.read().clone();

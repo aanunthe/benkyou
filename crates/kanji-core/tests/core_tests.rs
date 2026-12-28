@@ -928,6 +928,39 @@ fn conjugation_engine_and_confusable_matrix() {
     assert!(!confusable_peers("ね").contains(&"ね"));
     assert!(confusable_tip("シ").is_some());
     assert!(confusable_tip("微").is_some());
+    {
+        use kanji_core::CONFUSABLE_GROUPS;
+        assert!(
+            CONFUSABLE_GROUPS.len() >= 105,
+            "expected >=105 confusable groups, got {}",
+            CONFUSABLE_GROUPS.len()
+        );
+        let mut seen_sets = std::collections::HashSet::new();
+        for g in CONFUSABLE_GROUPS {
+            assert!(g.literals.len() >= 2, "confusable group needs >=2 literals");
+            assert!(!g.tip.trim().is_empty(), "confusable group missing tip");
+            let mut sorted: Vec<&str> = g.literals.to_vec();
+            for &lit in &sorted {
+                assert!(!lit.is_empty());
+                assert!(!confusable_peers(lit).contains(&lit));
+            }
+            sorted.sort_unstable();
+            let orig_len = sorted.len();
+            sorted.dedup();
+            assert_eq!(sorted.len(), orig_len, "duplicate literal within confusable group {:?}", g.literals);
+            assert!(
+                seen_sets.insert(sorted.clone()),
+                "duplicate confusable group literal set: {:?}",
+                sorted
+            );
+        }
+        assert!(confusable_peers("リ").contains(&"ル"));
+        assert!(confusable_peers("名").contains(&"各"));
+        assert!(confusable_peers("母").contains(&"毎"));
+        assert!(confusable_peers("職").contains(&"識"));
+        assert!(confusable_peers("暦").contains(&"歴"));
+        assert!(confusable_peers("競").contains(&"境"));
+    }
     let ne_distractors = build_peer_distractors(&manifest, ne_entry, 3);
     assert_eq!(ne_distractors[0], "れ");
     assert!(ne_distractors.contains(&"わ".to_string()));

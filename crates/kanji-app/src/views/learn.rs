@@ -168,6 +168,7 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                 button {
                     r#type: "button",
                     class: "btn-text",
+                    "data-kbd": "esc",
                     onclick: move |_| {
                         if in_session {
                             state.active_session.set(None);

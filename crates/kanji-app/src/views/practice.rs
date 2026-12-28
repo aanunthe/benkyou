@@ -65,6 +65,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                 button {
                     r#type: "button",
                     class: "btn btn-primary btn-block",
+                    "data-kbd": "enter",
                     onclick: move |_| {
                         state.active_session.set(None);
                         state.route.set(AppRoute::Dashboard);
@@ -176,6 +177,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                 button {
                     r#type: "button",
                     class: "btn-text",
+                    "data-kbd": "esc",
                     onclick: move |_| {
                         state.active_session.set(None);
                         state.route.set(AppRoute::Dashboard);
@@ -1011,10 +1013,16 @@ struct RatingButtonsProps {
 fn RatingButtons(props: RatingButtonsProps) -> Element {
     rsx! {
         div { class: "rating-grid",
-            for rating in [ReviewRating::Again, ReviewRating::Hard, ReviewRating::Good, ReviewRating::Easy] {
+            for (idx, rating) in [ReviewRating::Again, ReviewRating::Hard, ReviewRating::Good, ReviewRating::Easy].into_iter().enumerate() {
                 {
                     let iv = format_interval_days(props.intervals.for_rating(rating));
                     let is_sug = props.suggested == Some(rating);
+                    let kbd_key = match idx {
+                        0 => "1",
+                        1 => "2",
+                        2 => "3",
+                        _ => "4",
+                    };
                     let cls = match (rating, is_sug) {
                         (ReviewRating::Again, true) => "rating-btn again suggested",
                         (ReviewRating::Again, false) => "rating-btn again",
@@ -1026,7 +1034,9 @@ fn RatingButtons(props: RatingButtonsProps) -> Element {
                             key: "{rating.label()}",
                             r#type: "button",
                             class: cls,
+                            "data-kbd": kbd_key,
                             onclick: move |_| props.on_rate.call(rating),
+                            span { class: "kbd-hint", "aria-hidden": "true", "{kbd_key}" }
                             span { "{rating.label()}" }
                             span { class: "interval tabular", "{iv}" }
                         }
