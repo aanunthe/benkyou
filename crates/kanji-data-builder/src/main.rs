@@ -1,4 +1,6 @@
 mod grammar_curriculum;
+mod grammar_extra;
+mod grammar_third_examples;
 mod jlpt;
 mod kana_curriculum;
 mod kanjidic;

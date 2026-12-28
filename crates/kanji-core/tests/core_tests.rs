@@ -293,8 +293,8 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         "expected >=2000 kanji vocab items, got {kanji_vocab_count}"
     );
     assert!(
-        manifest.total_sentences >= 18_000,
-        "expected >=18000 contextual examples, got {}",
+        manifest.total_sentences >= 20_000,
+        "expected >=20000 contextual examples, got {}",
         manifest.total_sentences
     );
     for v in items.values().filter(|it| it.kind == ItemKind::Vocab) {
@@ -347,13 +347,13 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         );
     }
 
-    // Verify open-source JLPT N5-N1 grammar curriculum (252 items, 0 duplicates, 2 cloze examples each).
+    // Verify open-source JLPT N5-N1 grammar curriculum (352 items, 0 duplicates, 3 distinct cloze examples each).
     let grammar_count = manifest
         .entries
         .iter()
         .filter(|e| e.kind == ItemKind::Grammar)
         .count();
-    assert!(grammar_count >= 250, "expected >=250 grammar items, got {grammar_count}");
+    assert!(grammar_count >= 350, "expected >=350 grammar items, got {grammar_count}");
     let mut seen_patterns = std::collections::HashSet::new();
     for g_entry in manifest.entries.iter().filter(|e| e.kind == ItemKind::Grammar) {
         assert!(
@@ -367,21 +367,34 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         .filter(|it| it.kind == ItemKind::Grammar)
         .collect();
     assert_eq!(grammar_samples.len(), grammar_count);
+    let mut total_grammar_sents = 0usize;
     for g in &grammar_samples {
         assert!(!g.has_writing_track(), "grammar {} must not have writing track", g.literal);
         assert_eq!(g.primary_track(), SkillTrack::Grammar);
         assert!(g.formation.is_some(), "grammar {} missing formation", g.literal);
         assert_eq!(g.distractors.len(), 3, "grammar {} needs 3 distractors", g.literal);
-        assert_eq!(g.sentences.len(), 2, "grammar {} needs 2 examples", g.literal);
+        assert_eq!(g.sentences.len(), 3, "grammar {} needs 3 examples", g.literal);
+        let mut unique_jp = std::collections::HashSet::new();
         for s in &g.sentences {
+            assert!(
+                unique_jp.insert(s.jp_text.as_str()),
+                "grammar {} has duplicate example sentence: {}",
+                g.literal,
+                s.jp_text
+            );
             assert!(
                 s.tokens.iter().any(|t| t.is_target),
                 "grammar {} sentence missing cloze target token",
                 g.literal
             );
             assert!(!s.en_text.is_empty(), "grammar {} missing English translation", g.literal);
+            total_grammar_sents += 1;
         }
     }
+    assert!(
+        total_grammar_sents >= 1_050,
+        "expected >=1050 grammar cloze sentences, got {total_grammar_sents}"
+    );
 
     let targets = [
         ("N5Kanji", "一"),

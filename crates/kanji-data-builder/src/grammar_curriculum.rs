@@ -2,26 +2,37 @@ use kanji_core::{
     ContextualSentence, CurriculumStage, ItemId, ItemKind, JlptLevel, SentenceToken, StudyItem,
 };
 
-struct GrammarExample {
-    before: &'static str,
-    target: &'static str,
-    after: &'static str,
-    answer: &'static str,
-    en: &'static str,
+pub(crate) struct GrammarExample {
+    pub(crate) before: &'static str,
+    pub(crate) target: &'static str,
+    pub(crate) after: &'static str,
+    pub(crate) answer: &'static str,
+    pub(crate) en: &'static str,
 }
 
-struct GrammarSpec {
-    level: JlptLevel,
-    pattern: &'static str,
-    reading: &'static str,
-    meaning: &'static str,
-    formation: &'static str,
-    note: &'static str,
-    distractors: [&'static str; 3],
-    examples: [GrammarExample; 2],
+pub(crate) struct GrammarSpec {
+    pub(crate) level: JlptLevel,
+    pub(crate) pattern: &'static str,
+    pub(crate) reading: &'static str,
+    pub(crate) meaning: &'static str,
+    pub(crate) formation: &'static str,
+    pub(crate) note: &'static str,
+    pub(crate) distractors: [&'static str; 3],
+    pub(crate) examples: [GrammarExample; 2],
 }
 
-const fn ex(
+pub(crate) struct ExtraGrammarSpec {
+    pub(crate) level: JlptLevel,
+    pub(crate) pattern: &'static str,
+    pub(crate) reading: &'static str,
+    pub(crate) meaning: &'static str,
+    pub(crate) formation: &'static str,
+    pub(crate) note: &'static str,
+    pub(crate) distractors: [&'static str; 3],
+    pub(crate) examples: [GrammarExample; 3],
+}
+
+pub(crate) const fn ex(
     before: &'static str,
     target: &'static str,
     after: &'static str,
@@ -3337,11 +3348,25 @@ pub fn build_grammar_items(
     next_id: &mut u32,
     next_sent_id: &mut u32,
 ) -> Result<Vec<(JlptLevel, StudyItem)>, String> {
-    let mut out = Vec::with_capacity(GRAMMAR_SPECS.len());
+    let extra_specs = crate::grammar_extra::EXTRA_GRAMMAR_SPECS;
+    let mut out = Vec::with_capacity(GRAMMAR_SPECS.len() + extra_specs.len());
     let mut order_counts = [0u16; 5];
+    let mut seen_patterns = std::collections::HashSet::new();
 
-    for spec in GRAMMAR_SPECS {
-        let (stage, slot) = match spec.level {
+    #[allow(clippy::too_many_arguments)]
+    let mut push_item = |level: JlptLevel,
+                         pattern: &'static str,
+                         reading: &'static str,
+                         meaning: &'static str,
+                         formation: &'static str,
+                         note: &'static str,
+                         distractors: [&'static str; 3],
+                         examples: [&GrammarExample; 3]|
+     -> Result<(), String> {
+        if !seen_patterns.insert(pattern) {
+            return Err(format!("duplicate grammar pattern: {pattern}"));
+        }
+        let (stage, slot) = match level {
             JlptLevel::N5 => (CurriculumStage::N5Kanji, 0),
             JlptLevel::N4 => (CurriculumStage::N4Kanji, 1),
             JlptLevel::N3 => (CurriculumStage::N3Kanji, 2),
@@ -3351,8 +3376,24 @@ pub fn build_grammar_items(
         let order_index = 10_000u16 + order_counts[slot];
         order_counts[slot] = order_counts[slot].saturating_add(1);
 
-        let mut sentences = Vec::with_capacity(2);
-        for ex_spec in &spec.examples {
+        let mut sentences = Vec::with_capacity(3);
+        let mut seen_jp = std::collections::HashSet::new();
+        for ex_spec in examples {
+            if ex_spec.target.is_empty() || ex_spec.answer.is_empty() || ex_spec.en.is_empty() {
+                return Err(format!("empty field in grammar '{pattern}' example"));
+            }
+            if distractors.contains(&ex_spec.answer) {
+                return Err(format!(
+                    "grammar '{pattern}' answer '{}' collides with distractors {:?}",
+                    ex_spec.answer, distractors
+                ));
+            }
+            let jp_text = format!("{}{}{}", ex_spec.before, ex_spec.target, ex_spec.after);
+            if !seen_jp.insert(jp_text.clone()) {
+                return Err(format!(
+                    "duplicate example sentence in grammar '{pattern}': {jp_text}"
+                ));
+            }
             let mut tokens = Vec::with_capacity(3);
             if !ex_spec.before.is_empty() {
                 tokens.push(SentenceToken {
@@ -3365,7 +3406,7 @@ pub fn build_grammar_items(
             tokens.push(SentenceToken {
                 surface: ex_spec.target.to_string(),
                 reading: Some(ex_spec.answer.to_string()),
-                gloss: Some(spec.meaning.to_string()),
+                gloss: Some(meaning.to_string()),
                 is_target: true,
             });
             if !ex_spec.after.is_empty() {
@@ -3381,10 +3422,10 @@ pub fn build_grammar_items(
             *next_sent_id += 1;
             sentences.push(ContextualSentence {
                 id: sid,
-                jp_text: format!("{}{}{}", ex_spec.before, ex_spec.target, ex_spec.after),
+                jp_text,
                 en_text: ex_spec.en.to_string(),
                 target_reading: ex_spec.answer.to_string(),
-                target_meaning: spec.meaning.to_string(),
+                target_meaning: meaning.to_string(),
                 tokens,
                 is_compound_fallback: false,
             });
@@ -3394,15 +3435,15 @@ pub fn build_grammar_items(
         *next_id += 1;
 
         out.push((
-            spec.level,
+            level,
             StudyItem {
                 id,
-                literal: spec.pattern.to_string(),
+                literal: pattern.to_string(),
                 stage,
                 kind: ItemKind::Grammar,
                 onyomi: Vec::new(),
-                kunyomi: vec![spec.reading.to_string()],
-                meanings: vec![spec.meaning.to_string()],
+                kunyomi: vec![reading.to_string()],
+                meanings: vec![meaning.to_string()],
                 radical: None,
                 radical_number: None,
                 components: Vec::new(),
@@ -3411,12 +3452,41 @@ pub fn build_grammar_items(
                 grade: None,
                 strokes: Vec::new(),
                 sentences,
-                confusable_notes: Some(spec.note.to_string()),
-                formation: Some(spec.formation.to_string()),
-                distractors: spec.distractors.iter().map(|s| (*s).to_string()).collect(),
+                confusable_notes: Some(note.to_string()),
+                formation: Some(formation.to_string()),
+                distractors: distractors.iter().map(|s| (*s).to_string()).collect(),
                 order_index,
             },
         ));
+        Ok(())
+    };
+
+    for spec in GRAMMAR_SPECS {
+        let third = crate::grammar_third_examples::third_example_for(spec.pattern)
+            .ok_or_else(|| format!("missing 3rd cloze example for grammar '{}'", spec.pattern))?;
+        push_item(
+            spec.level,
+            spec.pattern,
+            spec.reading,
+            spec.meaning,
+            spec.formation,
+            spec.note,
+            spec.distractors,
+            [&spec.examples[0], &spec.examples[1], &third],
+        )?;
+    }
+
+    for spec in extra_specs {
+        push_item(
+            spec.level,
+            spec.pattern,
+            spec.reading,
+            spec.meaning,
+            spec.formation,
+            spec.note,
+            spec.distractors,
+            [&spec.examples[0], &spec.examples[1], &spec.examples[2]],
+        )?;
     }
 
     Ok(out)
