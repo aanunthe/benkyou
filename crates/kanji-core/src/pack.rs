@@ -2,6 +2,7 @@ use crate::model::{CurriculumManifest, ItemId, JlptLevel, LevelPack, StudyItem};
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use thiserror::Error;
@@ -23,10 +24,19 @@ pub fn encode_manifest(manifest: &CurriculumManifest) -> Result<Vec<u8>, PackErr
     Ok(encoder.finish()?)
 }
 
+fn maybe_gunzip(bytes: &[u8]) -> Result<Cow<'_, [u8]>, PackError> {
+    if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
+        let mut decoder = GzDecoder::new(bytes);
+        let mut raw = Vec::new();
+        decoder.read_to_end(&mut raw)?;
+        Ok(Cow::Owned(raw))
+    } else {
+        Ok(Cow::Borrowed(bytes))
+    }
+}
+
 pub fn decode_manifest(bytes: &[u8]) -> Result<CurriculumManifest, PackError> {
-    let mut decoder = GzDecoder::new(bytes);
-    let mut raw = Vec::new();
-    decoder.read_to_end(&mut raw)?;
+    let raw = maybe_gunzip(bytes)?;
     let manifest: CurriculumManifest = postcard::from_bytes(&raw)?;
     if manifest.schema_version != CurriculumManifest::CURRENT_SCHEMA {
         return Err(PackError::SchemaMismatch {
@@ -45,9 +55,7 @@ pub fn encode_pack(pack: &LevelPack) -> Result<Vec<u8>, PackError> {
 }
 
 pub fn decode_pack(bytes: &[u8]) -> Result<LevelPack, PackError> {
-    let mut decoder = GzDecoder::new(bytes);
-    let mut raw = Vec::new();
-    decoder.read_to_end(&mut raw)?;
+    let raw = maybe_gunzip(bytes)?;
     let pack: LevelPack = postcard::from_bytes(&raw)?;
     if pack.schema_version != CurriculumManifest::CURRENT_SCHEMA {
         return Err(PackError::SchemaMismatch {

@@ -28,8 +28,13 @@ fn App() -> Element {
             Ok(manifest) => {
                 state.cache.set(CurriculumCache::new(manifest.clone()));
                 state.manifest.set(Some(manifest));
-                if let Ok(n5) = platform::load_level_pack(JlptLevel::N5).await {
-                    state.cache.write().insert_pack(n5);
+                match platform::load_level_pack(JlptLevel::N5).await {
+                    Ok(n5) => {
+                        state.cache.write().insert_pack(n5);
+                    }
+                    Err(err) => {
+                        state.load_error.set(Some(err));
+                    }
                 }
             }
             Err(err) => {

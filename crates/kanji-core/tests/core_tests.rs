@@ -2555,3 +2555,31 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert!((store2.load_adaptive_profile().unwrap().reading_ema_ms_per_char - 200.0).abs() < 1e-3);
     assert_eq!(store2.load_review_logs(10).unwrap()[0].duration_ms, 3450);
 }
+
+#[test]
+fn pack_decoders_accept_both_gzip_and_raw_postcard_and_reject_corrupt() {
+    use std::io::Read;
+
+    let manifest_gz = fs::read(data_dir().join("manifest.bin.gz")).expect("manifest exists");
+    let mut manifest_raw = Vec::new();
+    flate2::read::GzDecoder::new(&manifest_gz[..])
+        .read_to_end(&mut manifest_raw)
+        .expect("gunzip manifest");
+    let m_from_gz = decode_manifest(&manifest_gz).expect("manifest from gz");
+    let m_from_raw = decode_manifest(&manifest_raw).expect("manifest from raw");
+    assert_eq!(m_from_gz.entries.len(), m_from_raw.entries.len());
+    assert_eq!(m_from_gz.total_sentences, m_from_raw.total_sentences);
+
+    let pack_gz = fs::read(data_dir().join(JlptLevel::N5.pack_filename())).expect("n5 pack exists");
+    let mut pack_raw = Vec::new();
+    flate2::read::GzDecoder::new(&pack_gz[..])
+        .read_to_end(&mut pack_raw)
+        .expect("gunzip n5 pack");
+    let p_from_gz = decode_pack(&pack_gz).expect("pack from gz");
+    let p_from_raw = decode_pack(&pack_raw).expect("pack from raw");
+    assert_eq!(p_from_gz.level, p_from_raw.level);
+    assert_eq!(p_from_gz.items.len(), p_from_raw.items.len());
+
+    assert!(decode_manifest(b"not valid data").is_err());
+    assert!(decode_pack(b"not valid data").is_err());
+}

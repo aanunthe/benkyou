@@ -27,10 +27,13 @@ jobs:
         run: cargo test -p kanji-core --features sqlite
       - name: Run kanji-data-builder tests
         run: cargo test -p kanji-data-builder
-      - name: Clippy core & data-builder
+      - name: Run benkyou embedded offline pack tests
+        run: cargo test -p benkyou --no-default-features
+      - name: Clippy core, data-builder, and benkyou (native)
         run: |
           cargo clippy -p kanji-core --features sqlite --all-targets -- -D warnings
           cargo clippy -p kanji-data-builder --all-targets -- -D warnings
+          cargo clippy -p benkyou --no-default-features --all-targets -- -D warnings
 
   web-pwa:
     name: Web / iOS Offline PWA
@@ -170,6 +173,11 @@ jobs:
               --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
               --out "$SIGNED" "$ALIGNED"
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$SIGNED"
+          fi
+          unzip -l "$SIGNED" | grep -q "lib/arm64-v8a/libmain.so"
+          if unzip -l "$SIGNED" | grep -Eq "assets/(manifest\.bin|pack_n[1-5]\.bin)"; then
+            echo "error: curriculum packs must be embedded in libmain.so, not unpacked in APK assets/" >&2
+            exit 1
           fi
       - uses: actions/upload-artifact@v4
         with:

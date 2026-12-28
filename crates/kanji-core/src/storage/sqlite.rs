@@ -25,8 +25,12 @@ impl SqliteUserStore {
             }
         }
         let conn = Connection::open(path).map_err(|e| StorageError::Backend(e.to_string()))?;
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
-            .map_err(|e| StorageError::Backend(e.to_string()))?;
+        if conn
+            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+            .is_err()
+        {
+            let _ = conn.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = NORMAL;");
+        }
         let store = Self { conn };
         store.migrate()?;
         Ok(store)
