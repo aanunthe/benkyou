@@ -95,7 +95,7 @@ jobs:
           path: dist/Benkyou-android.apk
 
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

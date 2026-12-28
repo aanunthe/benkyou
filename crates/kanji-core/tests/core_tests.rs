@@ -263,10 +263,10 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         .iter()
         .filter(|e| e.kind == ItemKind::Vocab)
         .count();
-    assert!(vocab_count >= 500, "expected >=500 vocab items, got {vocab_count}");
+    assert!(vocab_count >= 750, "expected >=750 vocab items, got {vocab_count}");
     assert!(
-        manifest.total_sentences >= 12_000,
-        "expected >=12000 contextual examples, got {}",
+        manifest.total_sentences >= 13_000,
+        "expected >=13000 contextual examples, got {}",
         manifest.total_sentences
     );
     for v in items.values().filter(|it| it.kind == ItemKind::Vocab) {
@@ -277,13 +277,21 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
         assert!(!v.sentences.is_empty(), "vocab {} missing sentence/gloss", v.literal);
     }
 
-    // Verify open-source JLPT N5-N1 grammar curriculum (160 items, 2 cloze examples each).
+    // Verify open-source JLPT N5-N1 grammar curriculum (252 items, 0 duplicates, 2 cloze examples each).
     let grammar_count = manifest
         .entries
         .iter()
         .filter(|e| e.kind == ItemKind::Grammar)
         .count();
-    assert!(grammar_count >= 150, "expected >=150 grammar items, got {grammar_count}");
+    assert!(grammar_count >= 250, "expected >=250 grammar items, got {grammar_count}");
+    let mut seen_patterns = std::collections::HashSet::new();
+    for g_entry in manifest.entries.iter().filter(|e| e.kind == ItemKind::Grammar) {
+        assert!(
+            seen_patterns.insert(g_entry.literal.as_str()),
+            "duplicate grammar pattern: {}",
+            g_entry.literal
+        );
+    }
     let grammar_samples: Vec<_> = items
         .values()
         .filter(|it| it.kind == ItemKind::Grammar)
@@ -702,6 +710,7 @@ fn sqlite_store_and_json_backup_round_trip() {
         0,
         ReviewRating::Good,
     );
+    adaptive.confusable_queue.push(kanji_core::ItemId::new(99));
     store.save_adaptive_profile(&adaptive).unwrap();
 
     let card = CardProgress {
@@ -728,6 +737,7 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(parsed.theme, ThemeMode::SumiDark);
     assert_eq!(parsed.plan.as_ref().unwrap().target_level, JlptLevel::N3);
     assert_eq!(parsed.adaptive_profile.total_practice_ms, 1800);
+    assert_eq!(parsed.adaptive_profile.confusable_queue, vec![kanji_core::ItemId::new(99)]);
     assert_eq!(parsed.review_logs[0].duration_ms, 3450);
 
     // Reject corrupted stability.
@@ -745,5 +755,6 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(store2.load_theme().unwrap(), ThemeMode::SumiDark);
     assert_eq!(store2.load_plan().unwrap().unwrap().target_level, JlptLevel::N3);
     assert_eq!(store2.load_adaptive_profile().unwrap().total_practice_ms, 1800);
+    assert_eq!(store2.load_adaptive_profile().unwrap().confusable_queue, vec![kanji_core::ItemId::new(99)]);
     assert_eq!(store2.load_review_logs(10).unwrap()[0].duration_ms, 3450);
 }
