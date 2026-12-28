@@ -398,12 +398,51 @@ impl ProgressSnapshot {
     }
 
     pub fn stage_readiness(&self, manifest: &CurriculumManifest, stage: CurriculumStage) -> f32 {
-        let entries = manifest.entries_in_stage(stage);
-        if entries.is_empty() {
-            return 0.0;
+        let mut sum = 0.0f32;
+        let mut count = 0usize;
+        for e in manifest.entries.iter().filter(|e| e.stage == stage) {
+            sum += self.entry_readiness(e);
+            count += 1;
         }
-        let sum: f32 = entries.iter().map(|e| self.entry_readiness(e)).sum();
-        sum / (entries.len() as f32)
+        if count == 0 {
+            0.0
+        } else {
+            sum / (count as f32)
+        }
+    }
+
+    /// Computes readiness and strict 80%-gated unlock flags for all 7 curriculum stages
+    /// in a single O(N) pass over `manifest.entries` (matching `is_stage_unlocked` identically).
+    pub fn all_stage_readiness_and_unlocks(
+        &self,
+        manifest: &CurriculumManifest,
+    ) -> ([f32; 7], [bool; 7]) {
+        let mut sums = [0.0f32; 7];
+        let mut counts = [0usize; 7];
+        for e in &manifest.entries {
+            let idx = e.stage.order();
+            sums[idx] += self.entry_readiness(e);
+            counts[idx] += 1;
+        }
+        let mut readiness = [0.0f32; 7];
+        for i in 0..7 {
+            if counts[i] > 0 {
+                readiness[i] = sums[i] / (counts[i] as f32);
+            }
+        }
+        let mut unlocked = [false; 7];
+        for stage in CurriculumStage::ALL {
+            let idx = stage.order();
+            unlocked[idx] = if self.exam_unlocked_stages.contains(&stage) {
+                true
+            } else if let Some(prereq) = stage.prerequisite() {
+                self.exam_unlocked_stages.contains(&prereq)
+                    || readiness[prereq.order()] >= GATE_THRESHOLD
+            } else {
+                true
+            };
+        }
+        (readiness, unlocked)
     }
 
     /// Strict 80% prerequisite gating: a stage unlocks only when its prerequisite stage

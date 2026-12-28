@@ -4,7 +4,7 @@ use crate::session::{DailySessionPlan, RecallAngle, SessionCard, SessionCardKind
 use crate::srs::{CardKey, CardProgress, ProgressSnapshot, ReviewRating};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// Silent, locally inferred fluency band per curriculum stage.
 /// Never exposed directly to the learner as a configuration prompt or skip option.
@@ -420,15 +420,13 @@ impl AdaptiveProfile {
     }
 }
 
-fn active_unlocked_stage(
-    manifest: &CurriculumManifest,
-    snapshot: &ProgressSnapshot,
-) -> CurriculumStage {
+fn active_stage_from_state(readiness: &[f32; 7], unlocked: &[bool; 7]) -> CurriculumStage {
     for stage in CurriculumStage::ALL {
-        if !snapshot.is_stage_unlocked(manifest, stage) {
+        let idx = stage.order();
+        if !unlocked[idx] {
             break;
         }
-        if snapshot.stage_readiness(manifest, stage) < crate::srs::GATE_THRESHOLD {
+        if readiness[idx] < crate::srs::GATE_THRESHOLD {
             return stage;
         }
     }
@@ -599,7 +597,10 @@ pub fn build_adaptive_session(
     max_cards: usize,
 ) -> DailySessionPlan {
     let limit = max_cards.max(8);
-    let active_stage = active_unlocked_stage(manifest, snapshot);
+    let (readiness, unlocked) = snapshot.all_stage_readiness_and_unlocks(manifest);
+    let active_stage = active_stage_from_state(&readiness, &unlocked);
+    let entry_map: HashMap<ItemId, &ManifestEntry> =
+        manifest.entries.iter().map(|e| (e.id, e)).collect();
     let new_target = profile.new_items_budget(active_stage);
     let reinforce_target = profile.reinforcement_budget(active_stage);
 
@@ -608,7 +609,7 @@ pub fn build_adaptive_session(
     let mut seen: HashSet<CardKey> = HashSet::new();
 
     for entry in &manifest.entries {
-        if !snapshot.is_stage_unlocked(manifest, entry.stage) {
+        if !unlocked[entry.stage.order()] {
             continue;
         }
         let primary = entry.primary_track();
@@ -649,8 +650,9 @@ pub fn build_adaptive_session(
     let review_cap = limit.saturating_sub(new_target.min(limit / 2));
     for (_, _, _, key, stage) in due_keys.into_iter().take(review_cap) {
         if seen.insert(key) {
-            let angle = manifest
-                .entry_by_id(key.item_id)
+            let angle = entry_map
+                .get(&key.item_id)
+                .copied()
                 .zip(snapshot.card(key.item_id, key.track))
                 .map(|(e, c)| pick_recall_angle(e, c, profile))
                 .unwrap_or(RecallAngle::Standard);
@@ -687,8 +689,9 @@ pub fn build_adaptive_session(
             let angle = if key.track == SkillTrack::ContextReading {
                 RecallAngle::ReadingToCharacter
             } else {
-                manifest
-                    .entry_by_id(key.item_id)
+                entry_map
+                    .get(&key.item_id)
+                    .copied()
                     .zip(snapshot.card(key.item_id, key.track))
                     .map(|(e, c)| pick_recall_angle(e, c, profile))
                     .unwrap_or(RecallAngle::Standard)
@@ -710,8 +713,9 @@ pub fn build_adaptive_session(
             break;
         }
         if seen.insert(key) {
-            let angle = manifest
-                .entry_by_id(key.item_id)
+            let angle = entry_map
+                .get(&key.item_id)
+                .copied()
                 .zip(snapshot.card(key.item_id, key.track))
                 .map(|(e, c)| pick_recall_angle(e, c, profile))
                 .unwrap_or(RecallAngle::Standard);
@@ -728,7 +732,7 @@ pub fn build_adaptive_session(
     // Append interleaved new unlearned items strictly in curriculum order starting from N5.
     let mut queued_new_items = 0usize;
     for stage in CurriculumStage::ALL {
-        if !snapshot.is_stage_unlocked(manifest, stage) {
+        if !unlocked[stage.order()] {
             break;
         }
         let budget = new_target
@@ -767,14 +771,17 @@ pub fn build_intensive_drill(
     max_cards: usize,
 ) -> DailySessionPlan {
     let limit = max_cards.max(6);
-    let active_stage = active_unlocked_stage(manifest, snapshot);
+    let (readiness, unlocked) = snapshot.all_stage_readiness_and_unlocks(manifest);
+    let active_stage = active_stage_from_state(&readiness, &unlocked);
+    let entry_map: HashMap<ItemId, &ManifestEntry> =
+        manifest.entries.iter().map(|e| (e.id, e)).collect();
 
     let mut due_keys: Vec<(u32, u32, DateTime<Utc>, CardKey, CurriculumStage)> = Vec::new();
     let mut weak_keys: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
     let mut seen: HashSet<CardKey> = HashSet::new();
 
     for entry in &manifest.entries {
-        if !snapshot.is_stage_unlocked(manifest, entry.stage) {
+        if !unlocked[entry.stage.order()] {
             continue;
         }
         let primary = entry.primary_track();
@@ -817,8 +824,9 @@ pub fn build_intensive_drill(
             break;
         }
         if seen.insert(key) {
-            let angle = manifest
-                .entry_by_id(key.item_id)
+            let angle = entry_map
+                .get(&key.item_id)
+                .copied()
                 .zip(snapshot.card(key.item_id, key.track))
                 .map(|(e, c)| pick_recall_angle(e, c, profile))
                 .unwrap_or(RecallAngle::Standard);
@@ -849,8 +857,9 @@ pub fn build_intensive_drill(
             let angle = if key.track == SkillTrack::ContextReading {
                 RecallAngle::ReadingToCharacter
             } else {
-                manifest
-                    .entry_by_id(key.item_id)
+                entry_map
+                    .get(&key.item_id)
+                    .copied()
                     .zip(snapshot.card(key.item_id, key.track))
                     .map(|(e, c)| pick_recall_angle(e, c, profile))
                     .unwrap_or(RecallAngle::Standard)
@@ -868,8 +877,9 @@ pub fn build_intensive_drill(
             break;
         }
         if seen.insert(key) {
-            let angle = manifest
-                .entry_by_id(key.item_id)
+            let angle = entry_map
+                .get(&key.item_id)
+                .copied()
                 .zip(snapshot.card(key.item_id, key.track))
                 .map(|(e, c)| pick_recall_angle(e, c, profile))
                 .unwrap_or(RecallAngle::Standard);
@@ -885,7 +895,7 @@ pub fn build_intensive_drill(
     let mut queued_new_items = 0usize;
     if cards.len() < limit {
         for stage in CurriculumStage::ALL {
-            if !snapshot.is_stage_unlocked(manifest, stage) {
+            if !unlocked[stage.order()] {
                 break;
             }
             let budget = limit.saturating_sub(cards.len());
@@ -921,11 +931,14 @@ pub fn build_weak_spot_gauntlet(
     max_cards: usize,
 ) -> DailySessionPlan {
     let limit = max_cards.max(6);
-    let active_stage = active_unlocked_stage(manifest, snapshot);
+    let (readiness, unlocked) = snapshot.all_stage_readiness_and_unlocks(manifest);
+    let active_stage = active_stage_from_state(&readiness, &unlocked);
+    let entry_map: HashMap<ItemId, &ManifestEntry> =
+        manifest.entries.iter().map(|e| (e.id, e)).collect();
     let mut ranked: Vec<(u32, u32, f32, CardKey, CurriculumStage)> = Vec::new();
 
     for entry in &manifest.entries {
-        if !snapshot.is_stage_unlocked(manifest, entry.stage) {
+        if !unlocked[entry.stage.order()] {
             continue;
         }
         let primary = entry.primary_track();
@@ -966,7 +979,7 @@ pub fn build_weak_spot_gauntlet(
                 }
             }
             SkillTrack::ContextReading => {
-                if let Some(entry) = manifest.entry_by_id(key.item_id) {
+                if let Some(entry) = entry_map.get(&key.item_id).copied() {
                     if !entry.primary_meaning.is_empty() && !entry.primary_reading.is_empty() {
                         if idx % 2 == 0 {
                             RecallAngle::MeaningToReading

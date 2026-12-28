@@ -1817,6 +1817,301 @@ fn full_corpus_stress_and_legacy_backup_compat() {
     assert!(bad_weak.validate().is_err());
 }
 
+#[test]
+fn year_long_fsrs_adaptive_simulation_and_convergence() {
+    use kanji_core::{
+        build_adaptive_session, AdaptiveProfile, BackupSnapshot, CardKey, CardProgress,
+        FluencyTier, ProgressSnapshot, ReviewLogEntry, ReviewRating, SessionCardKind, SkillTrack,
+        SrsEngine, ThemeMode, GATE_THRESHOLD,
+    };
+
+    fn splitmix64(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    struct SimResult {
+        unlocked_stages: usize,
+        learned_items: usize,
+        retained_cards: usize,
+        avg_stability: f32,
+        easy_upgrades: u32,
+        snap: ProgressSnapshot,
+        profile: AdaptiveProfile,
+        logs: Vec<ReviewLogEntry>,
+    }
+
+    let (manifest, _) = load_all_items();
+    let entry_map: std::collections::HashMap<_, _> =
+        manifest.entries.iter().map(|e| (e.id, e)).collect();
+    let engine = SrsEngine::default();
+    let start = Utc::now();
+
+    let run_sim = |accelerated: bool, max_cards: usize, seed: u64| -> SimResult {
+        let mut rng = seed;
+        let mut snap = ProgressSnapshot::default();
+        let mut profile = AdaptiveProfile::default();
+        let mut logs = Vec::new();
+        let mut unlocked_seen = [false; 7];
+        unlocked_seen[0] = true;
+        let mut easy_upgrades = 0u32;
+
+        // Mandatory N5 start on day 0 + exact parity check against single-pass unlock helper.
+        let (_, day0_unlocked) = snap.all_stage_readiness_and_unlocks(&manifest);
+        assert!(snap.is_stage_unlocked(&manifest, CurriculumStage::N5Hiragana));
+        assert!(day0_unlocked[0]);
+        for &st in &CurriculumStage::ALL[1..] {
+            assert!(!snap.is_stage_unlocked(&manifest, st));
+            assert!(!day0_unlocked[st.order()]);
+        }
+        let day0 = build_adaptive_session(&manifest, &snap, &profile, start, max_cards);
+        assert!(!day0.cards.is_empty());
+        assert!(day0.cards.iter().all(|c| c.stage == CurriculumStage::N5Hiragana));
+
+        for day in 0..365i64 {
+            let now = start + Duration::days(day);
+            let (_, cur_unlocked) = snap.all_stage_readiness_and_unlocks(&manifest);
+            let session = build_adaptive_session(&manifest, &snap, &profile, now, max_cards);
+            for card_plan in &session.cards {
+                assert!(
+                    cur_unlocked[card_plan.stage.order()],
+                    "scheduled locked stage {:?} on day {day}",
+                    card_plan.stage
+                );
+                let Some(entry) = entry_map.get(&card_plan.item_id) else {
+                    continue;
+                };
+                match card_plan.kind {
+                    SessionCardKind::Learn => {
+                        let p_key = CardKey::new(entry.id, entry.primary_track());
+                        snap.cards
+                            .entry(p_key)
+                            .or_insert_with(|| CardProgress::newly_learned(p_key, now));
+                        if entry.has_writing_track() {
+                            let w_key = CardKey::new(entry.id, SkillTrack::Writing);
+                            snap.cards
+                                .entry(w_key)
+                                .or_insert_with(|| CardProgress::newly_learned(w_key, now));
+                        }
+                    }
+                    SessionCardKind::Review(track) => {
+                        let key = CardKey::new(entry.id, track);
+                        let Some(cur_card) = snap.cards.get(&key).cloned() else {
+                            continue;
+                        };
+                        let mult = AdaptiveProfile::stage_time_multiplier(entry.stage);
+                        let strokes = entry.stroke_count.max(1);
+                        let r = splitmix64(&mut rng) % 100;
+                        let (chosen, mistakes, dur_ms) = if accelerated {
+                            let base_ms = match track {
+                                SkillTrack::Writing => 1150.0 * mult * strokes as f32,
+                                SkillTrack::ContextReading => 1650.0 * mult,
+                                SkillTrack::Grammar => 1850.0 * mult,
+                            };
+                            (ReviewRating::Good, 0u32, base_ms.round() as u32)
+                        } else if r < 22 {
+                            let base_ms = match track {
+                                SkillTrack::Writing => 6000.0 * mult * strokes as f32,
+                                SkillTrack::ContextReading => 9800.0 * mult,
+                                SkillTrack::Grammar => 10800.0 * mult,
+                            };
+                            (ReviewRating::Again, 2u32, base_ms.round() as u32)
+                        } else if r < 45 {
+                            let base_ms = match track {
+                                SkillTrack::Writing => 5200.0 * mult * strokes as f32,
+                                SkillTrack::ContextReading => 8600.0 * mult,
+                                SkillTrack::Grammar => 9400.0 * mult,
+                            };
+                            (ReviewRating::Hard, 1u32, base_ms.round() as u32)
+                        } else {
+                            let base_ms = match track {
+                                SkillTrack::Writing => 4200.0 * mult * strokes as f32,
+                                SkillTrack::ContextReading => 6800.0 * mult,
+                                SkillTrack::Grammar => 7400.0 * mult,
+                            };
+                            (ReviewRating::Good, 0u32, base_ms.round() as u32)
+                        };
+
+                        let eff = profile.effective_rating(
+                            entry.stage,
+                            track,
+                            dur_ms,
+                            entry.stroke_count,
+                            mistakes,
+                            chosen,
+                        );
+                        if chosen == ReviewRating::Good && eff == ReviewRating::Easy {
+                            easy_upgrades += 1;
+                        }
+                        profile.record_attempt(
+                            entry.stage,
+                            track,
+                            dur_ms,
+                            entry.stroke_count,
+                            mistakes,
+                            chosen,
+                        );
+                        let (next_card, log) =
+                            engine.review_timed(&cur_card, eff, mistakes, dur_ms, now);
+                        assert!(next_card.stability().is_finite() && next_card.stability() > 0.0);
+                        if let Some(ms) = next_card.fsrs_state {
+                            assert!(ms.difficulty.is_finite() && ms.difficulty > 0.0);
+                        }
+                        snap.cards.insert(key, next_card);
+                        if logs.len() < 200 {
+                            logs.push(log);
+                        }
+                    }
+                }
+            }
+
+            if day % 7 == 0 {
+                let stage = CurriculumStage::ALL
+                    .into_iter()
+                    .rev()
+                    .find(|&s| unlocked_seen[s.order()])
+                    .unwrap_or(CurriculumStage::N5Hiragana);
+                let (dur, ok) = if accelerated {
+                    (11_000u32, true)
+                } else {
+                    (46_000u32, splitmix64(&mut rng) % 100 >= 30)
+                };
+                profile.record_reading_attempt(stage, dur, 80, ok);
+                profile.record_conjugation_form_outcome("te_form", ok);
+            }
+
+            // Strictly enforce 80% non-skip gate on every newly unlocked stage.
+            let (end_readiness, end_unlocked) = snap.all_stage_readiness_and_unlocks(&manifest);
+            for st in CurriculumStage::ALL {
+                let idx = st.order();
+                if !unlocked_seen[idx] && end_unlocked[idx] {
+                    if let Some(prereq) = st.prerequisite() {
+                        let prereq_r = end_readiness[prereq.order()];
+                        assert!(
+                            prereq_r >= GATE_THRESHOLD,
+                            "stage {:?} unlocked while {:?} readiness was {:.3} < 0.80 on day {day}",
+                            st,
+                            prereq,
+                            prereq_r
+                        );
+                    }
+                    unlocked_seen[idx] = true;
+                }
+            }
+        }
+
+        // Verify exact parity between O(N) helper and single-stage API on day 365.
+        let (_, final_unlocked) = snap.all_stage_readiness_and_unlocks(&manifest);
+        for st in CurriculumStage::ALL {
+            assert_eq!(
+                final_unlocked[st.order()],
+                snap.is_stage_unlocked(&manifest, st),
+                "unlock parity mismatch on {:?}",
+                st
+            );
+        }
+
+        // Verify finite timing stats across every section.
+        for stats in profile.sections.values() {
+            assert!(stats.ema_duration_ms.is_finite() && stats.ema_duration_ms >= 0.0);
+            assert!(stats.ema_accuracy.is_finite() && (0.0..=1.0).contains(&stats.ema_accuracy));
+        }
+        assert!(profile.reading_ema_ms_per_char.is_finite() && profile.reading_ema_ms_per_char > 0.0);
+
+        let learned_items = manifest
+            .entries
+            .iter()
+            .filter(|e| snap.is_item_learned(e))
+            .count();
+        let retained_cards = snap
+            .cards
+            .values()
+            .filter(|c| c.stability() >= kanji_core::RETAINED_STABILITY_DAYS)
+            .count();
+        let avg_stability = snap.cards.values().map(|c| c.stability()).sum::<f32>()
+            / snap.cards.len().max(1) as f32;
+        SimResult {
+            unlocked_stages: unlocked_seen.into_iter().filter(|&u| u).count(),
+            learned_items,
+            retained_cards,
+            avg_stability,
+            easy_upgrades,
+            snap,
+            profile,
+            logs,
+        }
+    };
+
+    let fast = run_sim(true, 160, 0xBEEF_2026);
+    let novice = run_sim(false, 40, 0xCAFE_2026);
+
+    assert!(fast.easy_upgrades > 0, "expected silent Good -> Easy upgrades for accelerated learner");
+    assert_eq!(fast.profile.stage_fluency(CurriculumStage::N5Hiragana), FluencyTier::Accelerated);
+    assert!(
+        fast.unlocked_stages >= 4,
+        "expected accelerated learner to unlock >=4 stages in 365 days, got {}",
+        fast.unlocked_stages
+    );
+    assert!(
+        fast.unlocked_stages >= novice.unlocked_stages,
+        "fast ({}) should unlock at least as many stages as novice ({})",
+        fast.unlocked_stages,
+        novice.unlocked_stages
+    );
+    assert!(
+        fast.learned_items > novice.learned_items,
+        "fast ({}) should learn more items than novice ({})",
+        fast.learned_items,
+        novice.learned_items
+    );
+    assert!(
+        fast.retained_cards > novice.retained_cards,
+        "fast ({}) should retain more cards than novice ({})",
+        fast.retained_cards,
+        novice.retained_cards
+    );
+    assert!(
+        fast.avg_stability > novice.avg_stability,
+        "fast avg stability ({:.2}) should exceed novice ({:.2})",
+        fast.avg_stability,
+        novice.avg_stability
+    );
+
+    // Full BackupSnapshot validation & JSON round-trip after 365 simulated days.
+    for res in [&fast, &novice] {
+        let backup = BackupSnapshot {
+            schema_version: kanji_core::backup::BACKUP_SCHEMA_VERSION,
+            exported_at: start + Duration::days(365),
+            plan: None,
+            theme: ThemeMode::SumiDark,
+            adaptive_profile: res.profile.clone(),
+            cards: res.snap.cards.values().cloned().collect(),
+            review_logs: res.logs.clone(),
+            exam_records: Vec::new(),
+            exam_unlocked_stages: Vec::new(),
+        };
+        backup.validate().expect("simulated 365-day backup validates");
+        let json = backup.export_json().expect("export JSON");
+        let roundtrip = BackupSnapshot::import_json(&json).expect("import JSON");
+        assert_eq!(roundtrip.cards.len(), backup.cards.len());
+        assert_eq!(
+            roundtrip.adaptive_profile.total_practice_ms,
+            backup.adaptive_profile.total_practice_ms
+        );
+        assert_eq!(
+            roundtrip.adaptive_profile.reading_samples,
+            backup.adaptive_profile.reading_samples
+        );
+        assert_eq!(
+            roundtrip.adaptive_profile.sections.len(),
+            backup.adaptive_profile.sections.len()
+        );
+    }
+}
+
 #[cfg(feature = "sqlite")]
 #[test]
 fn sqlite_store_and_json_backup_round_trip() {
