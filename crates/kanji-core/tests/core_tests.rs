@@ -864,15 +864,16 @@ fn conjugation_engine_and_confusable_matrix() {
     }
     assert!(!weak_prof.conjugation_weakness.contains_key("te_form"));
 
-    // Transitivity pairs (>=30 unique pairs, balanced answers, exact cloze matching).
+    // Transitivity pairs (>=55 unique pairs, balanced answers, alternate clozes, exact matching).
     assert!(
-        TRANSITIVITY_PAIRS.len() >= 30,
-        "expected >=30 transitivity pairs, got {}",
+        TRANSITIVITY_PAIRS.len() >= 55,
+        "expected >=55 transitivity pairs, got {}",
         TRANSITIVITY_PAIRS.len()
     );
     let mut seen_pairs = std::collections::HashSet::new();
     let mut trans_true = 0usize;
     let mut trans_false = 0usize;
+    let mut alt_count = 0usize;
     for p in TRANSITIVITY_PAIRS {
         assert!(seen_pairs.insert((p.intransitive_kanji, p.transitive_kanji)));
         assert!(p.cloze_jp.contains("＿＿"));
@@ -882,26 +883,34 @@ fn conjugation_engine_and_confusable_matrix() {
         } else {
             trans_false += 1;
         }
+        if let Some((aj, ae, _, an)) = p.alt_cloze {
+            assert!(aj.contains("＿＿") && !ae.is_empty() && !an.is_empty());
+            alt_count += 1;
+        }
     }
-    assert!(trans_true >= 12 && trans_false >= 12);
+    assert!(trans_true >= 24 && trans_false >= 24);
+    assert!(alt_count >= 12, "expected >=12 alternate clozes, got {alt_count}");
     let t_drill = build_transitivity_drill(JlptLevel::N5, 42, 16);
     assert!(t_drill.len() >= 8);
     assert!(t_drill.iter().all(|p| p.level == JlptLevel::N5 && p.matches_choice(p.expected_index)));
     assert!(t_drill.iter().all(|p| !p.matches_choice(1 - p.expected_index)));
 
-    // Keigo bank (>=18 entries across >=18 distinct verbs, N5 still receives N4 basics).
+    // Keigo bank (>=40 entries across all 4 registers & >=25 distinct verbs).
     assert!(
-        KEIGO_BANK.len() >= 18,
-        "expected >=18 keigo entries, got {}",
+        KEIGO_BANK.len() >= 40,
+        "expected >=40 keigo entries, got {}",
         KEIGO_BANK.len()
     );
     let keigo_verbs: std::collections::HashSet<&str> =
         KEIGO_BANK.iter().map(|e| e.base_kanji).collect();
     assert!(
-        keigo_verbs.len() >= 18,
-        "expected >=18 distinct keigo verbs, got {}",
+        keigo_verbs.len() >= 25,
+        "expected >=25 distinct keigo verbs/nouns, got {}",
         keigo_verbs.len()
     );
+    let keigo_regs: std::collections::HashSet<_> =
+        KEIGO_BANK.iter().map(|e| e.register).collect();
+    assert_eq!(keigo_regs.len(), 4, "expected all 4 keigo registers (Honorific/Humble/Teichou/Bikago)");
     let k_n5 = build_keigo_drill(JlptLevel::N5, 77, 16);
     assert!(!k_n5.is_empty());
     assert!(k_n5.iter().all(|p| p.level <= JlptLevel::N4));

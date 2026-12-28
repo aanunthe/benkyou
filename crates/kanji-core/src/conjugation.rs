@@ -962,6 +962,7 @@ pub struct TransitivityPair {
     pub cloze_en: &'static str,
     pub answer_is_transitive: bool,
     pub note: &'static str,
+    pub alt_cloze: Option<(&'static str, &'static str, bool, &'static str)>,
 }
 
 impl TransitivityPair {
@@ -1002,22 +1003,58 @@ const fn tpair(
         cloze_en,
         answer_is_transitive,
         note,
+        alt_cloze: None,
     }
 }
 
-/// 32 authentic JLPT N5-N2 intransitive/transitive (`自動詞・他動詞`) verb pairs.
+#[allow(clippy::too_many_arguments)]
+const fn tpair_alt(
+    level: JlptLevel,
+    intransitive_kanji: &'static str,
+    intransitive_kana: &'static str,
+    intransitive_meaning: &'static str,
+    transitive_kanji: &'static str,
+    transitive_kana: &'static str,
+    transitive_meaning: &'static str,
+    cloze_jp: &'static str,
+    cloze_en: &'static str,
+    answer_is_transitive: bool,
+    note: &'static str,
+    alt_jp: &'static str,
+    alt_en: &'static str,
+    alt_trans: bool,
+    alt_note: &'static str,
+) -> TransitivityPair {
+    TransitivityPair {
+        level,
+        intransitive_kanji,
+        intransitive_kana,
+        intransitive_meaning,
+        transitive_kanji,
+        transitive_kana,
+        transitive_meaning,
+        cloze_jp,
+        cloze_en,
+        answer_is_transitive,
+        note,
+        alt_cloze: Some((alt_jp, alt_en, alt_trans, alt_note)),
+    }
+}
+
+/// 58 authentic JLPT N5-N1 intransitive/transitive (`自動詞・他動詞`) verb pairs
+/// (with opposite-polarity alternate cloze sentences on key pairs).
 pub const TRANSITIVITY_PAIRS: &[TransitivityPair] = &[
     // N5 (10)
-    tpair(JlptLevel::N5, "開く", "あく", "to open (by itself)", "開ける", "あける", "to open (something)", "毎朝八時に店を＿＿。", "Every morning, we open the shop at eight.", true, "Particle を marks the direct object → transitive 開ける."),
-    tpair(JlptLevel::N5, "閉まる", "しまる", "to close (by itself)", "閉める", "しめる", "to close (something)", "夜になると図書館が＿＿。", "When night comes, the library closes.", false, "Particle が marks the subject changing on its own → intransitive 閉まる."),
-    tpair(JlptLevel::N5, "入る", "はいる", "to go in", "入れる", "いれる", "to put in", "かばんに本を＿＿。", "I put a book into my bag.", true, "Particle を marks the item moved → transitive 入れる."),
-    tpair(JlptLevel::N5, "出る", "でる", "to come out / appear", "出す", "だす", "to take out / submit", "春になると花がたくさん＿＿。", "When spring comes, many flowers come out.", false, "Particle が marks what appears by itself → intransitive 出る."),
-    tpair(JlptLevel::N5, "始まる", "はじまる", "to begin", "始める", "はじめる", "to start (something)", "九時に会議が＿＿。", "The meeting begins at nine.", false, "Particle が marks the event starting → intransitive 始まる."),
-    tpair(JlptLevel::N5, "終わる", "おわる", "to end", "終える", "おえる", "to finish (something)", "今日中に仕事を＿＿。", "I will finish the work by the end of today.", true, "Particle を marks the task completed → transitive 終える."),
-    tpair(JlptLevel::N5, "消える", "きえる", "to go out / disappear", "消す", "けす", "to turn off / erase", "寝る前に電気を＿＿。", "I turn off the light before going to bed.", true, "Particle を marks the light turned off → transitive 消す."),
-    tpair(JlptLevel::N5, "点く", "つく", "to turn on (by itself)", "点ける", "つける", "to turn on (something)", "ボタンを押すと電気が＿＿。", "When you press the button, the light comes on.", false, "Particle が marks the light coming on → intransitive 点く."),
-    tpair(JlptLevel::N5, "並ぶ", "ならぶ", "to line up", "並べる", "ならべる", "to arrange / line up", "机の上に皿を＿＿。", "I arrange the plates on the table.", true, "Particle を marks the items arranged → transitive 並べる."),
-    tpair(JlptLevel::N5, "帰る", "かえる", "to return home", "返す", "かえす", "to return (something)", "図書館に借りた本を＿＿。", "I return the borrowed book to the library.", true, "Particle を marks the object given back → transitive 返す."),
+    tpair_alt(JlptLevel::N5, "開く", "あく", "to open (by itself)", "開ける", "あける", "to open (something)", "毎朝八時に店を＿＿。", "Every morning, we open the shop at eight.", true, "Particle を marks the direct object → transitive 開ける.", "八時になると自動ドアが＿＿。", "At eight, the automatic door opens.", false, "Particle が marks the door opening on its own → intransitive 開く."),
+    tpair_alt(JlptLevel::N5, "閉まる", "しまる", "to close (by itself)", "閉める", "しめる", "to close (something)", "夜になると図書館が＿＿。", "When night comes, the library closes.", false, "Particle が marks the subject changing on its own → intransitive 閉まる.", "寒いので窓を＿＿。", "Because it is cold, I close the window.", true, "Particle を marks the window closed → transitive 閉める."),
+    tpair_alt(JlptLevel::N5, "入る", "はいる", "to go in", "入れる", "いれる", "to put in", "かばんに本を＿＿。", "I put a book into my bag.", true, "Particle を marks the item moved → transitive 入れる.", "暑い日、子どもがプールに＿＿。", "On hot days, children go into the pool.", false, "No direct object; subject enters → intransitive 入る."),
+    tpair_alt(JlptLevel::N5, "出る", "でる", "to come out / appear", "出す", "だす", "to take out / submit", "春になると花がたくさん＿＿。", "When spring comes, many flowers come out.", false, "Particle が marks what appears by itself → intransitive 出る.", "金曜日までに宿題を＿＿。", "I submit the homework by Friday.", true, "Particle を marks the item submitted → transitive 出す."),
+    tpair_alt(JlptLevel::N5, "始まる", "はじまる", "to begin", "始める", "はじめる", "to start (something)", "九時に会議が＿＿。", "The meeting begins at nine.", false, "Particle が marks the event starting → intransitive 始まる.", "そろそろ勉強を＿＿。", "I will start studying soon.", true, "Particle を marks the activity started → transitive 始める."),
+    tpair_alt(JlptLevel::N5, "終わる", "おわる", "to end", "終える", "おえる", "to finish (something)", "今日中に仕事を＿＿。", "I will finish the work by the end of today.", true, "Particle を marks the task completed → transitive 終える.", "五時に今日の授業が＿＿。", "Today's class ends at five.", false, "Particle が marks the class ending → intransitive 終わる."),
+    tpair_alt(JlptLevel::N5, "消える", "きえる", "to go out / disappear", "消す", "けす", "to turn off / erase", "寝る前に電気を＿＿。", "I turn off the light before going to bed.", true, "Particle を marks the light turned off → transitive 消す.", "停電で部屋の明かりが＿＿。", "Because of a blackout, the room lights go out.", false, "Particle が marks the light going out → intransitive 消える."),
+    tpair_alt(JlptLevel::N5, "点く", "つく", "to turn on (by itself)", "点ける", "つける", "to turn on (something)", "ボタンを押すと電気が＿＿。", "When you press the button, the light comes on.", false, "Particle が marks the light coming on → intransitive 点く.", "暗くなったのでランプを＿＿。", "Since it got dark, I turn on the lamp.", true, "Particle を marks the lamp turned on → transitive 点ける."),
+    tpair_alt(JlptLevel::N5, "並ぶ", "ならぶ", "to line up", "並べる", "ならべる", "to arrange / line up", "机の上に皿を＿＿。", "I arrange the plates on the table.", true, "Particle を marks the items arranged → transitive 並べる.", "店の前に長い列が＿＿。", "A long line forms in front of the shop.", false, "Particle が marks what lines up → intransitive 並ぶ."),
+    tpair_alt(JlptLevel::N5, "帰る", "かえる", "to return home", "返す", "かえす", "to return (something)", "図書館に借りた本を＿＿。", "I return the borrowed book to the library.", true, "Particle を marks the object given back → transitive 返す.", "夕方、みんな家に＿＿。", "In the evening, everyone goes back home.", false, "No direct object; people return home → intransitive 帰る."),
     // N4 (14)
     tpair(JlptLevel::N4, "止まる", "とまる", "to come to a stop", "止める", "とめる", "to stop (something)", "赤い信号で車が＿＿。", "Cars stop at the red light.", false, "Particle が marks the vehicle stopping → intransitive 止まる."),
     tpair(JlptLevel::N4, "決まる", "きまる", "to be decided", "決める", "きめる", "to decide (something)", "次の旅行の日程を＿＿。", "We will decide the schedule for the next trip.", true, "Particle を marks the decision made → transitive 決める."),
@@ -1041,8 +1078,36 @@ pub const TRANSITIVITY_PAIRS: &[TransitivityPair] = &[
     tpair(JlptLevel::N3, "広がる", "ひろがる", "to spread / widen", "広げる", "ひろげる", "to spread out / expand", "机の上に地図を＿＿。", "I spread the map out on the desk.", true, "Particle を marks the map opened out → transitive 広げる."),
     tpair(JlptLevel::N3, "助かる", "たすかる", "to be saved / helped", "助ける", "たすける", "to save / help", "困っている友達を＿＿。", "I help a friend in trouble.", true, "Particle を marks the person helped → transitive 助ける."),
     tpair(JlptLevel::N3, "続く", "つづく", "to continue (on its own)", "続ける", "つづける", "to continue (something)", "来年も同じ研究を＿＿。", "I will continue the same research next year.", true, "Particle を marks the ongoing action → transitive 続ける."),
-    // N2 (1)
-    tpair(JlptLevel::N2, "改まる", "あらたまる", "to be revised / improved", "改める", "あらためる", "to revise / reform", "古い規則がようやく＿＿。", "The old rule is finally revised.", false, "Particle が marks what undergoes revision → intransitive 改まる."),
+    // N2 (11)
+    tpair_alt(JlptLevel::N2, "改まる", "あらたまる", "to be revised / improved", "改める", "あらためる", "to revise / reform", "古い規則がようやく＿＿。", "The old rule is finally revised.", false, "Particle が marks what undergoes revision → intransitive 改まる.", "現状に合わせて方針を＿＿。", "We revise the policy to match current conditions.", true, "Particle を marks the policy revised → transitive 改める."),
+    tpair_alt(JlptLevel::N2, "外れる", "はずれる", "to come off / miss", "外す", "はずす", "to remove / detach", "部屋に入ってから眼鏡を＿＿。", "I take off my glasses after entering the room.", true, "Particle を marks what is removed → transitive 外す.", "強い衝撃でカバーが＿＿。", "The cover comes off from a strong impact.", false, "Particle が marks what detaches → intransitive 外れる."),
+    tpair(JlptLevel::N2, "離れる", "はなれる", "to separate / move away", "離す", "はなす", "to release / separate", "手を＿＿と風船が飛んでいく。", "If you let go of your hand, the balloon flies away.", true, "Particle を marks the hand released → transitive 離す."),
+    tpair(JlptLevel::N2, "曲がる", "まがる", "to bend / turn", "曲げる", "まげる", "to bend (something)", "次の角で道が右に＿＿。", "The road curves right at the next corner.", false, "Particle が marks the road curving → intransitive 曲がる."),
+    tpair(JlptLevel::N2, "混ざる", "まざる", "to get mixed", "混ぜる", "まぜる", "to mix / stir", "小麦粉に水を少しずつ＿＿。", "Gradually mix water into the flour.", true, "Particle を marks the water mixed in → transitive 混ぜる."),
+    tpair(JlptLevel::N2, "沈む", "しずむ", "to sink / set", "沈める", "しずめる", "to sink / calm", "夕方になると太陽が海に＿＿。", "In the evening, the sun sinks into the sea.", false, "Particle が marks the sun setting → intransitive 沈む."),
+    tpair(JlptLevel::N2, "浮かぶ", "うかぶ", "to float / come to mind", "浮かべる", "うかべる", "to float / show on face", "良い考えが急に頭に＿＿。", "A good idea suddenly comes to mind.", false, "Particle が marks the idea surfacing → intransitive 浮かぶ."),
+    tpair_alt(JlptLevel::N2, "整う", "ととのう", "to be ready / in order", "整える", "ととのえる", "to prepare / put in order", "出発前に必要な書類を＿＿。", "I prepare the necessary documents before leaving.", true, "Particle を marks documents arranged → transitive 整える.", "ついに研究の条件が＿＿。", "The conditions for the study are finally in place.", false, "Particle が marks conditions falling into place → intransitive 整う."),
+    tpair(JlptLevel::N2, "傾く", "かたむく", "to tilt / lean", "傾ける", "かたむける", "to tilt / incline", "地震の後で古い塀が少し＿＿。", "After the earthquake, the old wall leans slightly.", false, "Particle が marks the wall tilting → intransitive 傾く."),
+    tpair(JlptLevel::N2, "重なる", "かさなる", "to pile up / overlap", "重ねる", "かさねる", "to stack / accumulate", "机の隅に資料を丁寧に＿＿。", "I neatly stack the handouts at the corner of the desk.", true, "Particle を marks items stacked → transitive 重ねる."),
+    tpair_alt(JlptLevel::N2, "深まる", "ふかまる", "to deepen (on its own)", "深める", "ふかめる", "to deepen (something)", "議論を通して互いの理解が＿＿。", "Mutual understanding deepens through discussion.", false, "Particle が marks understanding growing deeper → intransitive 深まる.", "現地調査で知識をさらに＿＿。", "We deepen our knowledge further through fieldwork.", true, "Particle を marks knowledge deepened → transitive 深める."),
+    // N3 Extra (8)
+    tpair_alt(JlptLevel::N3, "燃える", "もえる", "to burn", "燃やす", "もやす", "to burn (something)", "古い書類を庭で＿＿。", "I burn old papers in the yard.", true, "Particle を marks the papers burned → transitive 燃やす.", "乾いた枝がよく＿＿。", "Dry branches burn well.", false, "Particle が marks the wood burning → intransitive 燃える."),
+    tpair(JlptLevel::N3, "沸く", "わく", "to boil", "沸かす", "わかす", "to boil (water)", "朝、急いで湯を＿＿。", "In the morning, I quickly boil water.", true, "Particle を marks water boiled → transitive 沸かす."),
+    tpair(JlptLevel::N3, "冷える", "ひえる", "to grow cold", "冷やす", "ひやす", "to chill", "冷蔵庫でスイカを＿＿。", "I chill watermelon in the refrigerator.", true, "Particle を marks watermelon chilled → transitive 冷やす."),
+    tpair(JlptLevel::N3, "温まる", "あたたまる", "to warm up", "温める", "あたためる", "to warm (something)", "スープを飲んで体が＿＿。", "Drinking soup warms the body up.", false, "Particle が marks the body warming → intransitive 温まる."),
+    tpair(JlptLevel::N3, "乾く", "かわく", "to dry", "乾かす", "かわかす", "to dry (something)", "晴れた日は洗濯物がすぐ＿＿。", "On sunny days, laundry dries quickly.", false, "Particle が marks laundry drying → intransitive 乾く."),
+    tpair(JlptLevel::N3, "濡れる", "ぬれる", "to get wet", "濡らす", "ぬらす", "to wet / soak", "傘を持たずに歩いて袖が＿＿。", "Walking without an umbrella makes my sleeves get wet.", false, "Particle が marks the sleeves getting wet → intransitive 濡れる."),
+    tpair(JlptLevel::N3, "汚れる", "よごれる", "to get dirty", "汚す", "よごす", "to dirty / stain", "白いシャツをインクで＿＿。", "I stain a white shirt with ink.", true, "Particle を marks the shirt stained → transitive 汚す."),
+    tpair(JlptLevel::N3, "倒れる", "たおれる", "to fall / collapse", "倒す", "たおす", "to knock down / defeat", "台風で大きな木が＿＿。", "A large tree falls in the typhoon.", false, "Particle が marks the tree falling → intransitive 倒れる."),
+    // N1 (8)
+    tpair(JlptLevel::N1, "薄まる", "うすまる", "to become diluted", "薄める", "うすめる", "to dilute / thin", "濃い塗料を水で少し＿＿。", "I thin the thick paint slightly with water.", true, "Particle を marks the paint diluted → transitive 薄める."),
+    tpair(JlptLevel::N1, "静まる", "しずまる", "to quiet down", "静める", "しずめる", "to calm / quiet", "開始の合図で会場のざわめきが＿＿。", "At the starting cue, the murmur in the hall settles down.", false, "Particle が marks the noise quieting → intransitive 静まる."),
+    tpair_alt(JlptLevel::N1, "高まる", "たかまる", "to rise / heighten", "高める", "たかめる", "to heighten / enhance", "継続的な訓練が判断力を＿＿。", "Steady training sharpens judgment.", true, "Particle を marks judgment improved → transitive 高める.", "防災への関心が年々＿＿。", "Interest in disaster readiness rises every year.", false, "Particle が marks interest rising → intransitive 高まる."),
+    tpair(JlptLevel::N1, "弱まる", "よわまる", "to weaken", "弱める", "よわめる", "to weaken (something)", "明け方には激しい風がようやく＿＿。", "By dawn, the fierce wind finally eases.", false, "Particle が marks the wind weakening → intransitive 弱まる."),
+    tpair(JlptLevel::N1, "強まる", "つよまる", "to grow stronger", "強める", "つよめる", "to strengthen", "国際協力の枠組みをさらに＿＿。", "We further strengthen the framework for international cooperation.", true, "Particle を marks the framework strengthened → transitive 強める."),
+    tpair(JlptLevel::N1, "縮まる", "ちぢまる", "to shrink / narrow", "縮める", "ちぢめる", "to shorten / narrow", "二国間の距離が一段と＿＿。", "The distance between the two nations narrows even further.", false, "Particle が marks the distance shrinking → intransitive 縮まる."),
+    tpair(JlptLevel::N1, "固まる", "かたまる", "to harden / solidify", "固める", "かためる", "to solidify / reinforce", "冷めると溶かしたろうが＿＿。", "When cooled, the melted wax hardens.", false, "Particle が marks the wax hardening → intransitive 固まる."),
+    tpair(JlptLevel::N1, "崩れる", "くずれる", "to collapse / deteriorate", "崩す", "くずす", "to break / ruin", "無理な予定で体調を＿＿。", "An unreasonable schedule ruins one's health.", true, "Particle を marks health harmed → transitive 崩す."),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1090,21 +1155,26 @@ pub fn build_transitivity_drill(
     pool.into_iter()
         .take(count)
         .map(|p| {
+            let use_alt = p.alt_cloze.is_some() && (splitmix64(&mut rng) & 1) == 1;
+            let (cloze_jp, cloze_en, answer_is_trans, note) = match (use_alt, p.alt_cloze) {
+                (true, Some((aj, ae, at, an))) => (aj, ae, at, an),
+                _ => (p.cloze_jp, p.cloze_en, p.answer_is_transitive, p.note),
+            };
             let flip = (splitmix64(&mut rng) & 1) == 1;
             let (options, option_kana, expected_index) = if flip {
                 (
                     [p.transitive_kanji.to_string(), p.intransitive_kanji.to_string()],
                     [p.transitive_kana.to_string(), p.intransitive_kana.to_string()],
-                    usize::from(!p.answer_is_transitive),
+                    usize::from(!answer_is_trans),
                 )
             } else {
                 (
                     [p.intransitive_kanji.to_string(), p.transitive_kanji.to_string()],
                     [p.intransitive_kana.to_string(), p.transitive_kana.to_string()],
-                    usize::from(p.answer_is_transitive),
+                    usize::from(answer_is_trans),
                 )
             };
-            let (expected_kanji, expected_kana) = if p.answer_is_transitive {
+            let (expected_kanji, expected_kana) = if answer_is_trans {
                 (p.transitive_kanji.to_string(), p.transitive_kana.to_string())
             } else {
                 (p.intransitive_kanji.to_string(), p.intransitive_kana.to_string())
@@ -1112,8 +1182,8 @@ pub fn build_transitivity_drill(
             TransitivityPrompt {
                 level: p.level,
                 stage: p.stage(),
-                cloze_jp: p.cloze_jp.to_string(),
-                cloze_en: p.cloze_en.to_string(),
+                cloze_jp: cloze_jp.to_string(),
+                cloze_en: cloze_en.to_string(),
                 options,
                 option_kana,
                 expected_index,
@@ -1128,7 +1198,7 @@ pub fn build_transitivity_drill(
                     p.transitive_kana,
                     p.transitive_meaning
                 ),
-                note: p.note.to_string(),
+                note: note.to_string(),
             }
         })
         .collect()
@@ -1142,6 +1212,8 @@ pub fn build_transitivity_drill(
 pub enum KeigoRegister {
     Honorific,
     Humble,
+    Teichou,
+    Bikago,
 }
 
 impl KeigoRegister {
@@ -1149,6 +1221,8 @@ impl KeigoRegister {
         match self {
             KeigoRegister::Honorific => "Honorific (尊敬語)",
             KeigoRegister::Humble => "Humble (謙譲語)",
+            KeigoRegister::Teichou => "Courteous (丁重語)",
+            KeigoRegister::Bikago => "Beautified (美化語)",
         }
     }
 }
@@ -1209,7 +1283,7 @@ const fn keigo(
     }
 }
 
-/// 25 foundational honorific & humble verb equivalents across 18 core Japanese verbs.
+/// 43 honorific, humble, courteous (`丁重語`), and beautified (`美化語`) entries across N5-N1.
 pub const KEIGO_BANK: &[KeigoEntry] = &[
     keigo(JlptLevel::N4, KeigoRegister::Honorific, "行く", "いく", "to go", "いらっしゃる", "いらっしゃる", "いらっしゃいます", "いらっしゃいます", &["おいでになる", "おいでになります"], "Irregular honorific shared by 行く, 来る, and いる."),
     keigo(JlptLevel::N4, KeigoRegister::Humble, "行く", "いく", "to go", "参る", "まいる", "参ります", "まいります", &["伺う", "うかがう", "伺います", "うかがいます"], "参る (go/come) or 伺う (visit someone's place)."),
@@ -1236,6 +1310,27 @@ pub const KEIGO_BANK: &[KeigoEntry] = &[
     keigo(JlptLevel::N2, KeigoRegister::Honorific, "着る", "きる", "to wear / put on", "お召しになる", "おめしになる", "お召しになります", "おめしになります", &[], "Honorific verb for wearing clothing."),
     keigo(JlptLevel::N2, KeigoRegister::Humble, "借りる", "かりる", "to borrow", "拝借する", "はいしゃくする", "拝借します", "はいしゃくします", &["お借りする", "おかりする", "お借りします", "おかりします"], "Formal humble verb for borrowing something."),
     keigo(JlptLevel::N3, KeigoRegister::Honorific, "座る", "すわる", "to sit down", "お掛けになる", "おかけになる", "お掛けになります", "おかけになります", &["おかけになる", "おかけになります"], "Honorific phrase for taking a seat."),
+    // N2-N1 Business Honorific & Humble
+    keigo(JlptLevel::N2, KeigoRegister::Honorific, "読む", "よむ", "to read", "お読みになる", "およみになる", "お読みになります", "およみになります", &["およみになる", "およみになります"], "Regular お + ます-stem + になる honorific."),
+    keigo(JlptLevel::N2, KeigoRegister::Humble, "読む", "よむ", "to read", "拝読する", "はいどくする", "拝読します", "はいどくします", &["お読みする", "およみする", "お読みします"], "Formal humble verb for reading a superior's writing."),
+    keigo(JlptLevel::N2, KeigoRegister::Honorific, "思う", "おもう", "to think", "お思いになる", "おおもいになる", "お思いになります", "おおもいになります", &["おぼしめす", "思し召す"], "Respectful verb for a superior's thoughts or wishes."),
+    keigo(JlptLevel::N2, KeigoRegister::Humble, "思う", "おもう", "to think / consider", "存じる", "ぞんじる", "存じます", "ぞんじます", &["愚考する", "ぐこうする"], "Humble equivalent of 思う in formal correspondence."),
+    keigo(JlptLevel::N2, KeigoRegister::Humble, "送る", "おくる", "to send", "お送りする", "おおくりする", "お送りします", "おおくりします", &["ご送付する", "送付する", "そうふする"], "Standard business humble form for sending documents or parcels."),
+    keigo(JlptLevel::N2, KeigoRegister::Honorific, "教える", "おしえる", "to teach / inform", "ご教授くださる", "ごきょうじゅくださる", "ご教授くださいます", "ごきょうじゅくださいます", &["お教えになる", "おおしえになる", "ご教示くださる", "ごきょうじくださる"], "ご教授 (deep instruction) / ご教示 (brief guidance or info)."),
+    keigo(JlptLevel::N2, KeigoRegister::Humble, "訪ねる", "たずねる", "to visit", "お伺いする", "おうかがいする", "お伺いします", "おうかがいします", &["参上する", "さんじょうする", "お尋ねする"], "Humble verb for visiting a client or respected person."),
+    keigo(JlptLevel::N1, KeigoRegister::Humble, "頼む", "たのむ", "to ask / request", "お願い申し上げる", "おねがいもうしあげる", "お願い申し上げます", "おねがいもうしあげます", &["ご依頼する", "ごいらいする", "お願いする"], "Very formal business humble phrasing for requests."),
+    keigo(JlptLevel::N1, KeigoRegister::Humble, "祝う", "いわう", "to congratulate", "お祝い申し上げる", "おいわいもうしあげる", "お祝い申し上げます", "おいわいもうしあげます", &[], "Ceremonial humble expression for offering congratulations."),
+    keigo(JlptLevel::N1, KeigoRegister::Humble, "詫びる", "わびる", "to apologize", "お詫び申し上げる", "おわびもうしあげる", "お詫び申し上げます", "おわびもうしあげます", &["深謝する", "しんしゃする", "お詫びする"], "Formal written apology in business and public statements."),
+    keigo(JlptLevel::N1, KeigoRegister::Honorific, "亡くなる", "なくなる", "to pass away", "お亡くなりになる", "おなくなりになる", "お亡くなりになります", "おなくなりになります", &["逝去される", "せいきょされる"], "Respectful phrasing for someone's passing."),
+    // Courteous speech (丁重語)
+    keigo(JlptLevel::N3, KeigoRegister::Teichou, "来る", "くる", "to come (courteous)", "参る", "まいる", "参ります", "まいります", &["まいります"], "丁重語: lowers the speaker's own coming politely toward the listener."),
+    keigo(JlptLevel::N3, KeigoRegister::Teichou, "ある", "ある", "to exist (courteous)", "ござる", "ござる", "ございます", "ございます", &["ございます"], "丁重語: courteous equivalent of ある/です (as in ありがとうございます)."),
+    keigo(JlptLevel::N2, KeigoRegister::Teichou, "名乗る", "なのる", "to be named (courteous)", "申す", "もうす", "申します", "もうします", &["もうします"], "丁重語: polite self-introduction (〜と申します)."),
+    // Beautified speech (美化語)
+    keigo(JlptLevel::N5, KeigoRegister::Bikago, "酒", "さけ", "alcohol / sake", "お酒", "おさけ", "お酒", "おさけ", &["おさけ"], "美化語: polite prefix お adds refinement to everyday nouns."),
+    keigo(JlptLevel::N5, KeigoRegister::Bikago, "金", "かね", "money", "お金", "おかね", "お金", "おかね", &["おかね"], "美化語: standard polite word for money in everyday speech."),
+    keigo(JlptLevel::N4, KeigoRegister::Bikago, "飯", "めし", "meal / rice", "ご飯", "ごはん", "ご飯", "ごはん", &["ごはん", "御飯"], "美化語: polite prefix ご softens plain 飯."),
+    keigo(JlptLevel::N4, KeigoRegister::Bikago, "茶", "ちゃ", "tea", "お茶", "おちゃ", "お茶", "おちゃ", &["おちゃ"], "美化語: polite prefix お used routinely for tea."),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
