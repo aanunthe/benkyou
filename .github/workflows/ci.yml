@@ -23,7 +23,9 @@ jobs:
       - name: Run kanji-data-builder tests
         run: cargo test -p kanji-data-builder
       - name: Clippy core & data-builder
-        run: cargo clippy -p kanji-core -p kanji-data-builder --all-targets -- -D warnings
+        run: |
+          cargo clippy -p kanji-core --features sqlite --all-targets -- -D warnings
+          cargo clippy -p kanji-data-builder --all-targets -- -D warnings
 
   web-pwa:
     name: Web / iOS Offline PWA
@@ -42,15 +44,16 @@ jobs:
           rm -f /tmp/dx.tar.gz
           dx --version
       - name: Clippy WASM target
-        run: cargo clippy -p kaku --target wasm32-unknown-unknown --no-default-features --features web -- -D warnings
+        run: cargo clippy -p benkyou --target wasm32-unknown-unknown --no-default-features --features web -- -D warnings
       - name: Bundle Web / Offline PWA
         run: |
-          dx bundle --platform web --release -p kaku
-          bash scripts/finalize-pwa.sh target/dx/kaku/release/web/public
-          node --check target/dx/kaku/release/web/public/sw.js
+          rm -rf target/dx/benkyou/release/web/public
+          dx bundle --platform web --release -p benkyou
+          bash scripts/finalize-pwa.sh target/dx/benkyou/release/web/public
+          node --check target/dx/benkyou/release/web/public/sw.js
       - name: Verify PWA output & size budget
         run: |
-          OUT="target/dx/kaku/release/web/public"
+          OUT="target/dx/benkyou/release/web/public"
           test -d "$OUT"
           du -sh "$OUT"
           find "$OUT" -maxdepth 4 -type f
@@ -59,8 +62,8 @@ jobs:
           test "$BYTES" -lt 20971520
       - uses: actions/upload-artifact@v4
         with:
-          name: kaku-web-pwa
-          path: target/dx/kaku/release/web/public
+          name: benkyou-web-pwa
+          path: target/dx/benkyou/release/web/public
 
   desktop-linux:
     name: Desktop Check (Linux)
@@ -74,7 +77,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Check desktop feature
-        run: cargo check -p kaku --no-default-features --features desktop
+        run: cargo check -p benkyou --no-default-features --features desktop
 
   android:
     name: Android APK Build
@@ -86,11 +89,13 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: android-actions/setup-android@v3
-      - name: Install Android NDK & build-tools
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Accept Android licenses & install SDK/NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
       - name: Install dx 0.7.12
         run: |
@@ -109,40 +114,53 @@ jobs:
           export PATH="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           export CC_aarch64_linux_android="aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="llvm-ar"
-          export CC_armv7_linux_androideabi="armv7a-linux-androideabi24-clang"
-          export AR_armv7_linux_androideabi="llvm-ar"
-          dx bundle --platform android --release --package-types apk -p kaku
-          mkdir -p dist
-          APK=$(find target/dx/kaku/release/android -name "*.apk" -print -quit)
-          test -n "$APK"
-          ALIGNED="dist/Kaku-android-aligned.apk"
-          SIGNED="dist/Kaku-android.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 "$APK" "$ALIGNED"
+          KS="$PWD/android-release.jks"
+          ALIGNED="dist/Benkyou-android-aligned.apk"
+          SIGNED="dist/Benkyou-android.apk"
+          trap 'rm -f "$KS" "$ALIGNED"; git checkout -- Dioxus.toml' EXIT
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            KS="$RUNNER_TEMP/release.jks"
             echo -n "$ANDROID_KEYSTORE_BASE64" | base64 --decode -o "$KS"
             KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
-            KEY_ALIAS="${ANDROID_KEY_ALIAS:-kaku}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-benkyou}"
             KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
           else
-            KS="$RUNNER_TEMP/ephemeral-release.jks"
-            KS_PASS="kaku-ci-ephemeral"
-            KEY_ALIAS="kaku"
-            KEY_PASS="kaku-ci-ephemeral"
+            KS_PASS="benkyou-ci-ephemeral"
+            KEY_ALIAS="benkyou"
+            KEY_PASS="benkyou-ci-ephemeral"
             keytool -genkeypair -v -keystore "$KS" -storepass "$KS_PASS" -keypass "$KEY_PASS" \
               -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Kaku, O=Benkyou"
+              -dname "CN=Benkyou, O=Benkyou"
           fi
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
-            --ks "$KS" --ks-pass "pass:$KS_PASS" \
-            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
-            --out "$SIGNED" "$ALIGNED"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$SIGNED"
-          rm -f "$ALIGNED" "$KS"
+          python3 - "$KS_PASS" "$KEY_ALIAS" "$KEY_PASS" <<'PY'
+          import json, sys
+          ks_pass, key_alias, key_pass = sys.argv[1:4]
+          with open("Dioxus.toml", "a", encoding="utf-8") as f:
+              f.write(
+                  "\n[android.signing]\n"
+                  'jks_file = "android-release.jks"\n'
+                  f"jks_password = {json.dumps(ks_pass)}\n"
+                  f"key_alias = {json.dumps(key_alias)}\n"
+                  f"key_password = {json.dumps(key_pass)}\n"
+              )
+          PY
+          dx bundle --platform android --release --package-types apk --target aarch64-linux-android --no-default-features --features mobile -p benkyou
+          mkdir -p dist
+          APK=$(find target/dx/benkyou/release/android -name "*.apk" -print -quit)
+          test -n "$APK"
+          if "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"; then
+            cp "$APK" "$SIGNED"
+          else
+            "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 "$APK" "$ALIGNED"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+              --ks "$KS" --ks-pass "pass:$KS_PASS" \
+              --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
+              --out "$SIGNED" "$ALIGNED"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$SIGNED"
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: kaku-android-apk
-          path: dist/Kaku-android.apk
+          name: benkyou-android-apk
+          path: dist/Benkyou-android.apk
 
   ios:
     name: iOS IPA Build (Unsigned for AltStore/SideStore)
@@ -160,13 +178,14 @@ jobs:
           rm -f /tmp/dx.tar.gz
       - name: Build iOS .app & package unsigned .ipa
         run: |
-          dx bundle --platform ios --release --package-types ios -p kaku
+          dx bundle --platform ios --release --package-types ios --target aarch64-apple-ios --no-default-features --features mobile --codesign false -p benkyou
           mkdir -p dist/Payload
-          APP=$(find target/dx/kaku/release/ios -maxdepth 4 -name "*.app" -print -quit)
+          APP=$(find target/dx/benkyou/release/ios -maxdepth 4 -name "*.app" -print -quit)
           test -n "$APP"
           cp -R "$APP" dist/Payload/
-          cd dist && zip -qr Kaku-ios-unsigned.ipa Payload
+          (cd dist && zip -qr Benkyou-ios-unsigned.ipa Payload)
+          test -f dist/Benkyou-ios-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: kaku-ios-unsigned-ipa
-          path: dist/Kaku-ios-unsigned.ipa
+          name: benkyou-ios-unsigned-ipa
+          path: dist/Benkyou-ios-unsigned.ipa

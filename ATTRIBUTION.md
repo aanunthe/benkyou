@@ -1,8 +1,8 @@
 # Data & Font Attributions
 
-Kaku's **Rust application source code** is licensed under `Apache-2.0` (see [`LICENSE`](LICENSE)).
+Benkyou's **Rust application source code** is licensed under `Apache-2.0` (see [`LICENSE`](LICENSE)).
 
-Kaku's **compiled offline curriculum data packs** (`crates/kanji-app/assets/data/*.bin.gz`) are distributed under **Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)**, incorporating the following open-source datasets:
+Benkyou's **compiled offline curriculum data packs** (`crates/kanji-app/assets/data/*.bin.gz`) are distributed under **Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)**, incorporating the following open-source datasets:
 
 1. **KanjiVG** — Copyright (C) 2009–2026 Ulrich Apel and contributors.
    - Source: https://kanjivg.tagaini.net/ / https://github.com/KanjiVG/kanjivg

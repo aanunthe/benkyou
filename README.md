@@ -1,4 +1,4 @@
-# Kaku (書く)
+# Benkyou (勉強)
 
 Pure-Rust, zero-AI, **100% offline** trainer for **JLPT N5–N1 kanji, Hiragana, and Katakana** with strict KanjiVG stroke-order grading, contextual Japanese sentence reading, FSRS-6 spaced repetition, and a deterministic on-device certification planner.
 
@@ -22,11 +22,11 @@ All data is sharded into 6 compact `postcard` + gzip binary packs (`manifest` + 
 ## How to Install
 
 ### Android (`.apk`)
-Download `Kaku-android.apk` from [GitHub Releases](https://github.com/aanunthe/benkyou/releases) (built in CI via `dx bundle --platform android --release`).
+Download `Benkyou-android.apk` from [GitHub Releases](https://github.com/aanunthe/benkyou/releases) (built in CI via `dx bundle --platform android --release`).
 
 ### iOS (`.ipa` or Offline PWA)
-Apple does not allow installing raw `.app` bundles. Kaku ships three iOS installation paths:
-1. **AltStore / SideStore / Sideloadly ($0, no Apple Dev account):** Download `Kaku-ios-unsigned.ipa` from Releases and install with your Apple ID (SideStore/AltStore auto-refresh weekly).
+Apple does not allow installing raw `.app` bundles. Benkyou ships three iOS installation paths:
+1. **AltStore / SideStore / Sideloadly ($0, no Apple Dev account):** Download `Benkyou-ios-unsigned.ipa` from Releases and install with your Apple ID (SideStore/AltStore auto-refresh weekly).
 2. **TestFlight / App Store:** Configure Apple signing secrets (`SIGNING_CERTIFICATE_BASE64`, `P12_PASSWORD`, `APPSTORE_PROVISIONING_PROFILE_BASE64`, `KEYCHAIN_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_API_KEY_PEM`) in GitHub Secrets and push a `v*` tag to trigger automated signing and upload in `.github/workflows/release.yml`.
 3. **Offline iOS PWA ($0, zero sideloading, no 7-day expiry):** Open `https://aanunthe.github.io/benkyou/` in Safari, tap **Share → Add to Home Screen**. The Service Worker caches the WASM app, subsetted font, and all 6 data packs for 100% airplane-mode offline use.
 
@@ -38,7 +38,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-That runs `.github/workflows/release.yml` to build and publish `Kaku-android.apk` and `Kaku-ios-unsigned.ipa` on the GitHub Releases page, optionally sign/upload to TestFlight if Apple secrets are set, and deploy the offline PWA to GitHub Pages.
+That runs `.github/workflows/release.yml` to build and publish `Benkyou-android.apk` and `Benkyou-ios-unsigned.ipa` on the GitHub Releases page, optionally sign/upload to TestFlight if Apple secrets are set, and deploy the offline PWA to GitHub Pages.
 
 ## Development & Rebuilding Data
 
@@ -47,7 +47,7 @@ That runs `.github/workflows/release.yml` to build and publish `Kaku-android.apk
 cargo test -p kanji-core --features sqlite
 
 # Build Web / Offline PWA bundle
-dx bundle --platform web --release -p kaku
+dx bundle --platform web --release -p benkyou
 
 # Rebuild all N5-N1 + Kana packs from raw archives in .data-cache/
 cargo run --release -p kanji-data-builder

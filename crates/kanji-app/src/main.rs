@@ -67,7 +67,7 @@ fn App() -> Element {
         }
         document::Meta { name: "apple-mobile-web-app-capable", content: "yes" }
         document::Meta { name: "apple-mobile-web-app-status-bar-style", content: "default" }
-        document::Meta { name: "apple-mobile-web-app-title", content: "Kaku" }
+        document::Meta { name: "apple-mobile-web-app-title", content: "Benkyou" }
         document::Link { rel: "manifest", href: "./manifest.webmanifest" }
         document::Link { rel: "icon", r#type: "image/svg+xml", href: platform::ICON_SVG_ASSET }
         document::Link { rel: "icon", r#type: "image/png", sizes: "192x192", href: platform::ICON_192_ASSET }

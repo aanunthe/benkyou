@@ -20,7 +20,7 @@ pub enum StorageError {
     Serde(#[from] serde_json::Error),
 }
 
-/// Platform-agnostic persistent storage contract for Kaku user data.
+/// Platform-agnostic persistent storage contract for Benkyou user data.
 pub trait UserStore {
     fn load_plan(&self) -> Result<Option<CertificationPlan>, StorageError>;
     fn save_plan(&mut self, plan: &CertificationPlan) -> Result<(), StorageError>;

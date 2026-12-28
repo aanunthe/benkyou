@@ -19,10 +19,13 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Accept Android licenses & install SDK/NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
       - run: |
           curl -fsSL "https://github.com/DioxusLabs/dioxus/releases/download/v0.7.12/dx-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/dx.tar.gz
@@ -40,40 +43,53 @@ jobs:
           export PATH="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           export CC_aarch64_linux_android="aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="llvm-ar"
-          export CC_armv7_linux_androideabi="armv7a-linux-androideabi24-clang"
-          export AR_armv7_linux_androideabi="llvm-ar"
-          dx bundle --platform android --release --package-types apk -p kaku
-          mkdir -p dist
-          APK=$(find target/dx/kaku/release/android -name "*.apk" -print -quit)
-          test -n "$APK"
-          ALIGNED="dist/Kaku-android-aligned.apk"
-          SIGNED="dist/Kaku-android.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 "$APK" "$ALIGNED"
+          KS="$PWD/android-release.jks"
+          ALIGNED="dist/Benkyou-android-aligned.apk"
+          SIGNED="dist/Benkyou-android.apk"
+          trap 'rm -f "$KS" "$ALIGNED"; git checkout -- Dioxus.toml' EXIT
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            KS="$RUNNER_TEMP/release.jks"
             echo -n "$ANDROID_KEYSTORE_BASE64" | base64 --decode -o "$KS"
             KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
-            KEY_ALIAS="${ANDROID_KEY_ALIAS:-kaku}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-benkyou}"
             KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
           else
-            KS="$RUNNER_TEMP/ephemeral-release.jks"
-            KS_PASS="kaku-ci-ephemeral"
-            KEY_ALIAS="kaku"
-            KEY_PASS="kaku-ci-ephemeral"
+            KS_PASS="benkyou-ci-ephemeral"
+            KEY_ALIAS="benkyou"
+            KEY_PASS="benkyou-ci-ephemeral"
             keytool -genkeypair -v -keystore "$KS" -storepass "$KS_PASS" -keypass "$KEY_PASS" \
               -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Kaku, O=Benkyou"
+              -dname "CN=Benkyou, O=Benkyou"
           fi
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
-            --ks "$KS" --ks-pass "pass:$KS_PASS" \
-            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
-            --out "$SIGNED" "$ALIGNED"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$SIGNED"
-          rm -f "$ALIGNED" "$KS"
+          python3 - "$KS_PASS" "$KEY_ALIAS" "$KEY_PASS" <<'PY'
+          import json, sys
+          ks_pass, key_alias, key_pass = sys.argv[1:4]
+          with open("Dioxus.toml", "a", encoding="utf-8") as f:
+              f.write(
+                  "\n[android.signing]\n"
+                  'jks_file = "android-release.jks"\n'
+                  f"jks_password = {json.dumps(ks_pass)}\n"
+                  f"key_alias = {json.dumps(key_alias)}\n"
+                  f"key_password = {json.dumps(key_pass)}\n"
+              )
+          PY
+          dx bundle --platform android --release --package-types apk --target aarch64-linux-android --no-default-features --features mobile -p benkyou
+          mkdir -p dist
+          APK=$(find target/dx/benkyou/release/android -name "*.apk" -print -quit)
+          test -n "$APK"
+          if "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"; then
+            cp "$APK" "$SIGNED"
+          else
+            "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 "$APK" "$ALIGNED"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+              --ks "$KS" --ks-pass "pass:$KS_PASS" \
+              --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
+              --out "$SIGNED" "$ALIGNED"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$SIGNED"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
-          path: dist/Kaku-android.apk
+          path: dist/Benkyou-android.apk
 
   build-ios:
     runs-on: macos-15
@@ -89,12 +105,13 @@ jobs:
           rm -f /tmp/dx.tar.gz
       - name: Build unsigned IPA (AltStore / SideStore / Sideloadly)
         run: |
-          dx bundle --platform ios --release --package-types ios -p kaku
+          dx bundle --platform ios --release --package-types ios --target aarch64-apple-ios --no-default-features --features mobile --codesign false -p benkyou
           mkdir -p dist/Payload
-          APP=$(find target/dx/kaku/release/ios -maxdepth 4 -name "*.app" -print -quit)
+          APP=$(find target/dx/benkyou/release/ios -maxdepth 4 -name "*.app" -print -quit)
           test -n "$APP"
           cp -R "$APP" dist/Payload/
-          cd dist && zip -qr Kaku-ios-unsigned.ipa Payload
+          (cd dist && zip -qr Benkyou-ios-unsigned.ipa Payload)
+          test -f dist/Benkyou-ios-unsigned.ipa
       - name: Optional TestFlight sign & upload (when Apple secrets are configured)
         env:
           SIGNING_CERTIFICATE_BASE64: ${{ secrets.SIGNING_CERTIFICATE_BASE64 }}
@@ -123,16 +140,16 @@ jobs:
           cp "$PROF" "$APP/embedded.mobileprovision"
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | head -n1 | sed -E 's/.*"(.*)".*/\1/')
           codesign --force --deep --sign "$IDENTITY" "$APP"
-          (cd dist && zip -qr Kaku-ios-signed.ipa Payload)
+          (cd dist && zip -qr Benkyou-ios-signed.ipa Payload)
           if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_API_KEY_PEM" ]; then
             mkdir -p "$HOME/.appstoreconnect/private_keys"
             printf "%s" "$ASC_API_KEY_PEM" > "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
-            xcrun altool --upload-app -f dist/Kaku-ios-signed.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+            xcrun altool --upload-app -f dist/Benkyou-ios-signed.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-ios
-          path: dist/Kaku-ios-*.ipa
+          path: dist/Benkyou-ios-*.ipa
 
   build-pwa:
     runs-on: ubuntu-latest
@@ -146,13 +163,13 @@ jobs:
           curl -fsSL "https://github.com/DioxusLabs/dioxus/releases/download/v0.7.12/dx-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/dx.tar.gz
           tar -xzf /tmp/dx.tar.gz -C "$HOME/.cargo/bin"
           rm -f /tmp/dx.tar.gz
-          python3 -c 'p="Dioxus.toml"; s=open(p).read(); assert "[web.app]" in s; open(p,"w").write(s.replace("[web.app]\n", "[web.app]\nbase_path = \"benkyou\"\n", 1))'
-          dx bundle --platform web --release -p kaku
-          bash scripts/finalize-pwa.sh target/dx/kaku/release/web/public
-          node --check target/dx/kaku/release/web/public/sw.js
+          rm -rf target/dx/benkyou/release/web/public
+          dx bundle --platform web --release --base-path benkyou -p benkyou
+          bash scripts/finalize-pwa.sh target/dx/benkyou/release/web/public
+          node --check target/dx/benkyou/release/web/public/sw.js
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: target/dx/kaku/release/web/public
+          path: target/dx/benkyou/release/web/public
 
   deploy-pages:
     needs: build-pwa
@@ -175,8 +192,9 @@ jobs:
           path: artifacts
       - uses: softprops/action-gh-release@v2
         with:
+          name: "Benkyou ${{ github.ref_name }}"
           files: |
-            artifacts/release-android/Kaku-android.apk
-            artifacts/release-ios/Kaku-ios-*.ipa
+            artifacts/release-android/Benkyou-android.apk
+            artifacts/release-ios/Benkyou-ios-*.ipa
           fail_on_unmatched_files: false
           generate_release_notes: true

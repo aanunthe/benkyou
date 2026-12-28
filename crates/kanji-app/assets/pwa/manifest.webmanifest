@@ -1,6 +1,6 @@
 {
-  "name": "Kaku — JLPT Kanji & Kana",
-  "short_name": "Kaku",
+  "name": "Benkyou — JLPT Kanji & Kana",
+  "short_name": "Benkyou",
   "description": "Offline pure-Rust JLPT N5-N1, Hiragana, and Katakana handwriting and contextual reading trainer.",
   "start_url": "./",
   "scope": "./",

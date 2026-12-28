@@ -138,9 +138,9 @@ pub fn SettingsView(mut state: AppState) -> Element {
                                 Ok(json) => {
                                     backup_json_text.set(json.clone());
                                     backup_open.set(true);
-                                    let downloaded = platform::trigger_json_download("kaku-backup.json", &json);
+                                    let downloaded = platform::trigger_json_download("benkyou-backup.json", &json);
                                     let msg = if downloaded {
-                                        "Exported kaku-backup.json."
+                                        "Exported benkyou-backup.json."
                                     } else {
                                         "Backup ready below to copy."
                                     };
@@ -222,6 +222,9 @@ pub fn SettingsView(mut state: AppState) -> Element {
             // Quiet colophon
             section { class: "section",
                 h2 { class: "section-heading", "About and data credits" }
+                div { class: "caption muted tabular",
+                    {format!("Benkyou v{}", env!("CARGO_PKG_VERSION"))}
+                }
                 if let Some(m) = manifest_opt {
                     div { class: "caption muted tabular",
                         "{m.entries.len()} characters and kana drills, {m.total_sentences} contextual sentences and compounds, stored offline."

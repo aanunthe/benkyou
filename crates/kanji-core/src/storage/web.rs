@@ -6,7 +6,7 @@ use crate::srs::{CardProgress, ProgressSnapshot, ReviewLogEntry};
 use crate::storage::{InMemoryUserStore, StorageError, UserStore};
 use chrono::Utc;
 
-const STORAGE_KEY: &str = "kaku_user_state_v1";
+const STORAGE_KEY: &str = "benkyou_user_state_v1";
 
 /// Offline browser/PWA store backed by `localStorage` for immediate synchronous persistence
 /// alongside a mirrored in-memory state cache. Kept compact (< 1.5 MB even after years of logs).

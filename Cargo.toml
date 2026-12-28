@@ -18,7 +18,7 @@ postcard = { version = "1", features = ["alloc"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 kurbo = "0.11"
 fsrs = "6.6"
-chrono = { version = "0.4", default-features = false, features = ["std", "serde", "clock"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde", "clock", "wasmbind"] }
 thiserror = "2"
 quick-xml = "0.37"
 rusqlite = { version = "0.34", features = ["bundled"] }

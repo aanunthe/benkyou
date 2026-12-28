@@ -272,10 +272,10 @@ pub const CANVAS_CONTROLLER_JS: &str = r##"
   function mount(canvasId) {
     const c = document.getElementById(canvasId);
     if (!c) return false;
-    if (c._kakuAbort) {
-      try { c._kakuAbort.abort(); } catch (_) {}
+    if (c._benkyouAbort) {
+      try { c._benkyouAbort.abort(); } catch (_) {}
     }
-    c._kakuAbort = state.abort;
+    c._benkyouAbort = state.abort;
     state.canvas = c;
     state.ctx = c.getContext("2d");
     const sig = state.abort.signal;

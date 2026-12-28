@@ -112,11 +112,9 @@ fn app_data_db_path() -> Option<std::path::PathBuf> {
             .ok()?
             .l()
             .ok()?;
-        let path_str: String = env
-            .get_string(&jni::objects::JString::from(path_obj))
-            .ok()?
-            .into();
-        Some(std::path::PathBuf::from(path_str).join("kaku_user.sqlite"))
+        let path_jstr = jni::objects::JString::from(path_obj);
+        let path_str: String = env.get_string(&path_jstr).ok()?.into();
+        Some(std::path::PathBuf::from(path_str).join("benkyou_user.sqlite"))
     }
     #[cfg(target_os = "ios")]
     {
@@ -124,16 +122,16 @@ fn app_data_db_path() -> Option<std::path::PathBuf> {
         let dir = std::path::PathBuf::from(home)
             .join("Library")
             .join("Application Support")
-            .join("org.kanjipractice.kaku");
+            .join("org.aanunthe.benkyou");
         let _ = std::fs::create_dir_all(&dir);
-        Some(dir.join("kaku_user.sqlite"))
+        Some(dir.join("benkyou_user.sqlite"))
     }
     #[cfg(all(not(target_os = "android"), not(target_os = "ios"), feature = "desktop"))]
     {
-        let dirs = directories::ProjectDirs::from("org", "kanjipractice", "kaku")?;
+        let dirs = directories::ProjectDirs::from("org", "aanunthe", "benkyou")?;
         let dir = dirs.data_local_dir();
         let _ = std::fs::create_dir_all(dir);
-        Some(dir.join("kaku_user.sqlite"))
+        Some(dir.join("benkyou_user.sqlite"))
     }
     #[cfg(all(not(target_os = "android"), not(target_os = "ios"), not(feature = "desktop")))]
     {

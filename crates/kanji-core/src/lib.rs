@@ -1,5 +1,5 @@
 //! Core domain, stroke engine, SRS scheduler, certification planner,
-//! Mastery Exam, session builder, backup, and storage for Kaku.
+//! Mastery Exam, session builder, backup, and storage for Benkyou.
 
 pub mod backup;
 pub mod exam;

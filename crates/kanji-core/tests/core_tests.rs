@@ -1,12 +1,10 @@
 use chrono::{Duration, NaiveDate, Utc};
-use kanji_core::storage::sqlite::SqliteUserStore;
 use kanji_core::{
     compute_plan_projection, decode_manifest, decode_pack, evaluate_stroke, reading_matches,
-    resample_stroke, romaji_to_hiragana, summarize_level, upcoming_jlpt_dates, BackupSnapshot,
-    CardKey, CardProgress, CertificationPlan, CurriculumManifest, CurriculumStage, FsrsMemory,
-    ItemKind, JlptLevel, MasteryExamSession, PaceAssessment, ProgressSnapshot, ReviewRating,
-    SkillTrack, SrsEngine, StrokeErrorKind, StudyItem, ThemeMode, UserStore, WritingScaffold,
-    GATE_THRESHOLD,
+    resample_stroke, romaji_to_hiragana, summarize_level, upcoming_jlpt_dates, CardKey,
+    CardProgress, CertificationPlan, CurriculumManifest, CurriculumStage, FsrsMemory, ItemKind,
+    JlptLevel, MasteryExamSession, PaceAssessment, ProgressSnapshot, ReviewRating, SkillTrack,
+    SrsEngine, StrokeErrorKind, StudyItem, WritingScaffold, GATE_THRESHOLD,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -351,8 +349,11 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
     assert!(!ev_wild.accepted);
 }
 
+#[cfg(feature = "sqlite")]
 #[test]
 fn sqlite_store_and_json_backup_round_trip() {
+    use kanji_core::storage::sqlite::SqliteUserStore;
+    use kanji_core::{BackupSnapshot, ThemeMode, UserStore};
     let mut store = SqliteUserStore::open_in_memory().expect("sqlite in-memory");
     let now = Utc::now();
     let plan = CertificationPlan::new(
