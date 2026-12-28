@@ -162,6 +162,14 @@ pub fn DashboardView(state: AppState) -> Element {
                             },
                             "Conjugation"
                         }
+                        button {
+                            r#type: "button",
+                            class: "btn",
+                            onclick: move |_| {
+                                state.route.set(AppRoute::Reading);
+                            },
+                            "Reading"
+                        }
                     }
                 }
             }

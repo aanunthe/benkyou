@@ -25,13 +25,18 @@ pub enum AppRoute {
     },
     /// Endless offline verb & adjective conjugation drill scoped to unlocked JLPT levels.
     Conjugation,
+    /// Offline JLPT N5-N1 reading comprehension mini-passages with post-answer tap-to-gloss.
+    Reading,
 }
 
 impl AppRoute {
     pub fn is_focus_mode(&self) -> bool {
         matches!(
             self,
-            AppRoute::Learn { .. } | AppRoute::Practice { .. } | AppRoute::Conjugation
+            AppRoute::Learn { .. }
+                | AppRoute::Practice { .. }
+                | AppRoute::Conjugation
+                | AppRoute::Reading
         )
     }
 }
@@ -244,6 +249,21 @@ impl AppState {
         if let Some(code) = form_code {
             next_adaptive.record_conjugation_form_outcome(code, correct);
         }
+        let store_rc = self.store.read().clone();
+        let _ = store_rc.borrow_mut().save_adaptive_profile(&next_adaptive);
+        self.adaptive.set(next_adaptive);
+    }
+
+    /// Records reading comprehension speed (`ms/char`) and accuracy silently on-device.
+    pub fn record_reading_attempt(
+        &mut self,
+        stage: CurriculumStage,
+        duration_ms: u32,
+        char_count: usize,
+        correct: bool,
+    ) {
+        let mut next_adaptive = self.adaptive.read().clone();
+        next_adaptive.record_reading_attempt(stage, duration_ms, char_count, correct);
         let store_rc = self.store.read().clone();
         let _ = store_rc.borrow_mut().save_adaptive_profile(&next_adaptive);
         self.adaptive.set(next_adaptive);

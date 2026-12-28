@@ -9,6 +9,7 @@ pub mod exam;
 pub mod model;
 pub mod pack;
 pub mod planner;
+pub mod reading;
 pub mod romaji;
 pub mod sentence_order;
 pub mod session;
@@ -42,6 +43,10 @@ pub use pack::{
 pub use planner::{
     compute_plan_projection, upcoming_jlpt_dates, CertificationPlan, PaceAssessment,
     PlanProjection, StageMilestone,
+};
+pub use reading::{
+    build_reading_drill, tokenize_passage, GlossToken, ReadingPassage, ReadingPrompt,
+    READING_PASSAGES,
 };
 pub use romaji::{
     hiragana_to_katakana, katakana_to_hiragana, normalize_reading, reading_matches,

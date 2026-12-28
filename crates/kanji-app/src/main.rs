@@ -11,6 +11,7 @@ use views::dashboard::DashboardView;
 use views::learn::LearnView;
 use views::levels::LevelsView;
 use views::practice::PracticeView;
+use views::reading::ReadingView;
 use views::settings::SettingsView;
 
 fn main() {
@@ -109,6 +110,9 @@ fn App() -> Element {
                     },
                     AppRoute::Conjugation => rsx! {
                         ConjugationView { state }
+                    },
+                    AppRoute::Reading => rsx! {
+                        ReadingView { state }
                     },
                 }
             }

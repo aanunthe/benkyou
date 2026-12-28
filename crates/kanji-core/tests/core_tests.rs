@@ -1290,6 +1290,79 @@ fn sentence_order_puzzle_and_adaptive_angle() {
     );
 }
 
+#[test]
+fn reading_comprehension_passages_and_speed_tracking() {
+    use kanji_core::{build_reading_drill, tokenize_passage, AdaptiveProfile, READING_PASSAGES};
+
+    assert_eq!(READING_PASSAGES.len(), 25);
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut per_level: std::collections::BTreeMap<JlptLevel, usize> =
+        std::collections::BTreeMap::new();
+
+    for p in READING_PASSAGES {
+        assert!(seen_ids.insert(p.id), "duplicate passage id: {}", p.id);
+        *per_level.entry(p.level).or_insert(0) += 1;
+        assert!(!p.title.is_empty() && !p.jp_text.is_empty() && !p.en_summary.is_empty());
+        assert!(!p.question.is_empty() && !p.explanation.is_empty());
+        assert!(p.correct_index < 4);
+        let uniq_choices: std::collections::HashSet<&str> = p.choices.iter().copied().collect();
+        assert_eq!(uniq_choices.len(), 4, "passage {} has duplicate choices", p.id);
+        assert!(p.vocab.len() >= 4, "passage {} needs >=4 gloss tokens", p.id);
+
+        for tok in p.vocab {
+            assert!(
+                p.jp_text.contains(tok.surface),
+                "passage {} gloss token '{}' not found in jp_text",
+                p.id,
+                tok.surface
+            );
+            assert!(!tok.reading.is_empty() && !tok.gloss.is_empty());
+        }
+
+        let segs = tokenize_passage(p.jp_text, p.vocab);
+        let rebuilt: String = segs.iter().map(|s| s.surface.as_str()).collect();
+        assert_eq!(rebuilt, p.jp_text, "passage {} tokenization was lossy", p.id);
+        let glossed_count = segs.iter().filter(|s| s.gloss.is_some()).count();
+        assert!(
+            glossed_count >= 4,
+            "passage {} expected >=4 glossed segments, got {glossed_count}",
+            p.id
+        );
+    }
+
+    for lvl in JlptLevel::ALL {
+        assert_eq!(
+            per_level.get(&lvl).copied(),
+            Some(5),
+            "expected 5 passages for {lvl}"
+        );
+    }
+
+    let n5_drill = build_reading_drill(JlptLevel::N5, 2026, 10);
+    assert_eq!(n5_drill.len(), 5);
+    for prompt in &n5_drill {
+        assert_eq!(prompt.level, JlptLevel::N5);
+        assert!(prompt.matches_choice(prompt.correct_index));
+        assert!(!prompt.matches_choice((prompt.correct_index + 1) % 4));
+        let orig = READING_PASSAGES.iter().find(|p| p.id == prompt.id).unwrap();
+        assert_eq!(prompt.choices[prompt.correct_index], orig.choices[orig.correct_index]);
+    }
+
+    let mut prof = AdaptiveProfile::default();
+    prof.record_reading_attempt(CurriculumStage::N5Kanji, 20_000, 100, true);
+    assert_eq!(prof.reading_samples, 1);
+    assert_eq!(prof.reading_total_chars, 100);
+    assert!((prof.reading_ema_ms_per_char - 200.0).abs() < 1e-3);
+    let r_stats = prof
+        .section_stats(CurriculumStage::N5Kanji, SkillTrack::ContextReading)
+        .expect("reading updates ContextReading stats");
+    assert!((r_stats.ema_duration_ms - 3200.0).abs() < 1.0);
+    prof.record_reading_attempt(CurriculumStage::N5Kanji, 40_000, 100, false);
+    assert_eq!(prof.reading_samples, 2);
+    assert_eq!(prof.reading_total_chars, 200);
+    assert!((prof.reading_ema_ms_per_char - 250.0).abs() < 1e-3);
+}
+
 #[cfg(feature = "sqlite")]
 #[test]
 fn sqlite_store_and_json_backup_round_trip() {
@@ -1318,6 +1391,7 @@ fn sqlite_store_and_json_backup_round_trip() {
     adaptive.record_conjugation_form_outcome("te_form", false);
     adaptive.record_conjugation_form_outcome("te_form", false);
     adaptive.record_conjugation_form_outcome("keigo", false);
+    adaptive.record_reading_attempt(CurriculumStage::N5Kanji, 15_000, 75, true);
     store.save_adaptive_profile(&adaptive).unwrap();
 
     let card = CardProgress {
@@ -1343,10 +1417,13 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(parsed.cards.len(), 1);
     assert_eq!(parsed.theme, ThemeMode::SumiDark);
     assert_eq!(parsed.plan.as_ref().unwrap().target_level, JlptLevel::N3);
-    assert_eq!(parsed.adaptive_profile.total_practice_ms, 1800);
+    assert_eq!(parsed.adaptive_profile.total_practice_ms, 5000); // 1800 + 3200 normalized reading equiv
     assert_eq!(parsed.adaptive_profile.confusable_queue, vec![kanji_core::ItemId::new(99)]);
     assert_eq!(parsed.adaptive_profile.conjugation_weakness.get("te_form").copied(), Some(2));
     assert_eq!(parsed.adaptive_profile.conjugation_weakness.get("keigo").copied(), Some(1));
+    assert_eq!(parsed.adaptive_profile.reading_samples, 1);
+    assert_eq!(parsed.adaptive_profile.reading_total_chars, 75);
+    assert!((parsed.adaptive_profile.reading_ema_ms_per_char - 200.0).abs() < 1e-3);
     assert_eq!(parsed.review_logs[0].duration_ms, 3450);
 
     // Reject corrupted stability.
@@ -1363,9 +1440,12 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(snap2.cards.len(), 1);
     assert_eq!(store2.load_theme().unwrap(), ThemeMode::SumiDark);
     assert_eq!(store2.load_plan().unwrap().unwrap().target_level, JlptLevel::N3);
-    assert_eq!(store2.load_adaptive_profile().unwrap().total_practice_ms, 1800);
+    assert_eq!(store2.load_adaptive_profile().unwrap().total_practice_ms, 5000); // 1800 + 3200 normalized reading equiv
     assert_eq!(store2.load_adaptive_profile().unwrap().confusable_queue, vec![kanji_core::ItemId::new(99)]);
     assert_eq!(store2.load_adaptive_profile().unwrap().conjugation_weakness.get("te_form").copied(), Some(2));
     assert_eq!(store2.load_adaptive_profile().unwrap().conjugation_weakness.get("keigo").copied(), Some(1));
+    assert_eq!(store2.load_adaptive_profile().unwrap().reading_samples, 1);
+    assert_eq!(store2.load_adaptive_profile().unwrap().reading_total_chars, 75);
+    assert!((store2.load_adaptive_profile().unwrap().reading_ema_ms_per_char - 200.0).abs() < 1e-3);
     assert_eq!(store2.load_review_logs(10).unwrap()[0].duration_ms, 3450);
 }

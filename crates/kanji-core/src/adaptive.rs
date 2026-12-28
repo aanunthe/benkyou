@@ -42,6 +42,13 @@ pub struct AdaptiveProfile {
     /// Per-conjugation-form (and transitivity/keigo mode) miss counters capped in `[0, 10]`.
     #[serde(default)]
     pub conjugation_weakness: BTreeMap<String, u32>,
+    /// Silent reading-comprehension speed EMA in milliseconds per Japanese character.
+    #[serde(default)]
+    pub reading_ema_ms_per_char: f32,
+    #[serde(default)]
+    pub reading_samples: u32,
+    #[serde(default)]
+    pub reading_total_chars: u64,
 }
 
 impl AdaptiveProfile {
@@ -99,6 +106,45 @@ impl AdaptiveProfile {
                 *v -= 1;
             }
         }
+    }
+
+    /// Records a reading comprehension attempt's speed (`ms/char`) and accuracy silently.
+    /// Feeds a 16-char-normalized duration into `ContextReading` so long passages stay
+    /// calibrated against short-card thresholds.
+    pub fn record_reading_attempt(
+        &mut self,
+        stage: CurriculumStage,
+        duration_ms: u32,
+        char_count: usize,
+        correct: bool,
+    ) {
+        let clamped_ms = duration_ms.clamp(500, 300_000);
+        let chars = char_count.max(1);
+        let ms_per_char = clamped_ms as f32 / chars as f32;
+        if self.reading_samples == 0 {
+            self.reading_ema_ms_per_char = ms_per_char;
+        } else {
+            let a = Self::EMA_ALPHA;
+            self.reading_ema_ms_per_char =
+                (1.0 - a) * self.reading_ema_ms_per_char + a * ms_per_char;
+        }
+        self.reading_samples = self.reading_samples.saturating_add(1);
+        self.reading_total_chars = self.reading_total_chars.saturating_add(chars as u64);
+
+        let equiv_ms = (ms_per_char * 16.0).round().clamp(400.0, 120_000.0) as u32;
+        let rating = if correct {
+            ReviewRating::Good
+        } else {
+            ReviewRating::Again
+        };
+        self.record_attempt(
+            stage,
+            SkillTrack::ContextReading,
+            equiv_ms,
+            1,
+            u32::from(!correct),
+            rating,
+        );
     }
 
     fn key(stage: CurriculumStage, track: SkillTrack) -> String {
