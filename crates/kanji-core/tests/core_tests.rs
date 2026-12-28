@@ -2012,6 +2012,94 @@ fn full_corpus_stress_and_legacy_backup_compat() {
 }
 
 #[test]
+fn all_wave6_drill_engines_smoke_and_invariants() {
+    use kanji_core::{
+        build_conjugation_drill_adaptive, build_counter_drill_adaptive, build_idiom_drill_adaptive,
+        build_keigo_drill, build_mimetic_drill_adaptive, build_nuance_drill_adaptive,
+        build_reading_drill, build_transitivity_drill, confusable_peers, radical_by_number,
+        AdaptiveProfile, BackupSnapshot, CurriculumStage, ThemeMode,
+    };
+
+    let mut weak = std::collections::BTreeMap::new();
+    weak.insert("te_form".to_string(), 3);
+    weak.insert("counter_sai".to_string(), 4);
+    weak.insert("nuance_homophone".to_string(), 3);
+    weak.insert("mimetic_gijougo".to_string(), 3);
+    weak.insert("idiom_yojijukugo".to_string(), 4);
+
+    for lvl in JlptLevel::ALL {
+        let seed = 20261229u64 ^ ((lvl as u64 + 1) * 97);
+        // Deterministic seed reproducibility across every Wave 6 drill engine.
+        assert_eq!(
+            build_conjugation_drill_adaptive(lvl, seed, 10, &weak),
+            build_conjugation_drill_adaptive(lvl, seed, 10, &weak)
+        );
+        assert_eq!(
+            build_transitivity_drill(lvl, seed, 10),
+            build_transitivity_drill(lvl, seed, 10)
+        );
+        assert_eq!(build_keigo_drill(lvl, seed, 8), build_keigo_drill(lvl, seed, 8));
+        assert_eq!(
+            build_counter_drill_adaptive(lvl, seed, 12, &weak),
+            build_counter_drill_adaptive(lvl, seed, 12, &weak)
+        );
+        assert_eq!(
+            build_reading_drill(lvl, seed, 6),
+            build_reading_drill(lvl, seed, 6)
+        );
+        assert_eq!(
+            build_nuance_drill_adaptive(lvl, seed, 10, &weak),
+            build_nuance_drill_adaptive(lvl, seed, 10, &weak)
+        );
+        assert_eq!(
+            build_mimetic_drill_adaptive(lvl, seed, 10, &weak),
+            build_mimetic_drill_adaptive(lvl, seed, 10, &weak)
+        );
+        assert_eq!(
+            build_idiom_drill_adaptive(lvl, seed, 10, &weak),
+            build_idiom_drill_adaptive(lvl, seed, 10, &weak)
+        );
+
+        // Zero-count safety.
+        assert!(build_conjugation_drill_adaptive(lvl, seed, 0, &weak).is_empty());
+        assert!(build_transitivity_drill(lvl, seed, 0).is_empty());
+        assert!(build_keigo_drill(lvl, seed, 0).is_empty());
+        assert!(build_counter_drill_adaptive(lvl, seed, 0, &weak).is_empty());
+        assert!(build_reading_drill(lvl, seed, 0).is_empty());
+        assert!(build_nuance_drill_adaptive(lvl, seed, 0, &weak).is_empty());
+        assert!(build_mimetic_drill_adaptive(lvl, seed, 0, &weak).is_empty());
+        assert!(build_idiom_drill_adaptive(lvl, seed, 0, &weak).is_empty());
+    }
+
+    assert!(radical_by_number(85).is_some());
+    assert!(!confusable_peers("未").is_empty());
+
+    // Backup round-trip carrying all Wave 6 weakness keys + reading speed stats.
+    let mut profile = AdaptiveProfile::default();
+    for k in weak.keys() {
+        profile.record_conjugation_form_outcome(k, false);
+    }
+    profile.record_reading_attempt(CurriculumStage::N4Kanji, 16_000, 80, true);
+    let snap = BackupSnapshot {
+        schema_version: kanji_core::backup::BACKUP_SCHEMA_VERSION,
+        exported_at: Utc::now(),
+        plan: None,
+        theme: ThemeMode::SumiDark,
+        cards: Vec::new(),
+        review_logs: Vec::new(),
+        exam_records: Vec::new(),
+        exam_unlocked_stages: Vec::new(),
+        adaptive_profile: profile,
+    };
+    let json = snap.export_json().expect("wave 6 backup export");
+    let parsed = BackupSnapshot::import_json(&json).expect("wave 6 backup import");
+    for k in weak.keys() {
+        assert_eq!(parsed.adaptive_profile.mode_weakness(k), 1);
+    }
+    assert_eq!(parsed.adaptive_profile.reading_samples, 1);
+}
+
+#[test]
 fn hot_path_latency_regression_guard() {
     use kanji_core::{
         build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet,
