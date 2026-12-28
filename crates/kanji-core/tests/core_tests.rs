@@ -1798,6 +1798,69 @@ fn onomatopoeia_mimetics_drill_scoping_and_uniqueness() {
 }
 
 #[test]
+fn idioms_kanyouku_and_yojijukugo_drill_tests() {
+    use kanji_core::{build_idiom_drill_adaptive, IdiomKind, IDIOM_BANK};
+
+    assert!(
+        IDIOM_BANK.len() >= 76,
+        "expected >=76 idiom entries, got {}",
+        IDIOM_BANK.len()
+    );
+    let mut ids = std::collections::HashSet::new();
+    let mut exprs = std::collections::HashSet::new();
+    let mut kan_count = 0usize;
+    let mut yoj_count = 0usize;
+    for e in IDIOM_BANK {
+        assert!(ids.insert(e.id), "duplicate idiom id: {}", e.id);
+        assert!(exprs.insert(e.expression), "duplicate idiom expr: {}", e.expression);
+        assert!(e.cloze_jp.contains("＿＿"), "missing blank in {}", e.id);
+        assert!(
+            !e.reading.trim().is_empty()
+                && !e.meaning.trim().is_empty()
+                && !e.cloze_en.trim().is_empty()
+                && !e.note.trim().is_empty()
+        );
+        assert_ne!(e.expression, e.near_miss, "identical near_miss on {}", e.id);
+        assert_ne!(e.level, JlptLevel::N5, "idioms bank starts at N4");
+        match e.kind {
+            IdiomKind::Kanyouku => kan_count += 1,
+            IdiomKind::Yojijukugo => yoj_count += 1,
+        }
+    }
+    assert!(kan_count >= 40 && yoj_count >= 30);
+
+    let empty = std::collections::BTreeMap::new();
+    assert!(build_idiom_drill_adaptive(JlptLevel::N5, 1, 0, &empty).is_empty());
+    let n5 = build_idiom_drill_adaptive(JlptLevel::N5, 123, 100, &empty);
+    assert!(n5.iter().all(|p| p.level == JlptLevel::N4));
+    for p in &n5 {
+        let mut uniq = std::collections::HashSet::new();
+        for c in &p.choices {
+            assert!(uniq.insert(c.as_str()), "duplicate choice in {}", p.id);
+        }
+        assert!(p.matches_choice(p.correct_index));
+        assert!(!p.matches_choice((p.correct_index + 1) % 4));
+        assert_eq!(p.choices[p.correct_index], p.expected);
+    }
+
+    let mut weak = std::collections::BTreeMap::new();
+    weak.insert(IdiomKind::Yojijukugo.code().to_string(), 8);
+    let mut base_yoj = 0usize;
+    let mut boost_yoj = 0usize;
+    for s in 1..=20u64 {
+        base_yoj += build_idiom_drill_adaptive(JlptLevel::N2, s * 67, 16, &empty)
+            .iter()
+            .filter(|p| p.kind == IdiomKind::Yojijukugo)
+            .count();
+        boost_yoj += build_idiom_drill_adaptive(JlptLevel::N2, s * 67, 16, &weak)
+            .iter()
+            .filter(|p| p.kind == IdiomKind::Yojijukugo)
+            .count();
+    }
+    assert!(boost_yoj > base_yoj, "expected yojijukugo boost: {boost_yoj} vs {base_yoj}");
+}
+
+#[test]
 fn full_corpus_stress_and_legacy_backup_compat() {
     use kanji_core::{AdaptiveProfile, BackupSnapshot};
 

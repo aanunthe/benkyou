@@ -7,6 +7,7 @@ pub mod confusables;
 pub mod conjugation;
 pub mod counters;
 pub mod exam;
+pub mod idioms;
 pub mod model;
 pub mod nuances;
 pub mod onomatopoeia;
@@ -39,6 +40,9 @@ pub use counters::{
 };
 pub use exam::{
     ExamAttemptRecord, ExamGrade, ExamItemResult, MasteryExamItem, MasteryExamSession,
+};
+pub use idioms::{
+    build_idiom_drill_adaptive, IdiomEntry, IdiomKind, IdiomPrompt, IDIOM_BANK,
 };
 pub use model::{
     ContextualSentence, CurriculumManifest, CurriculumStage, ItemId, ItemKind, JlptLevel,
