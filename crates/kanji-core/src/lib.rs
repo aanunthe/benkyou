@@ -8,6 +8,7 @@ pub mod conjugation;
 pub mod counters;
 pub mod exam;
 pub mod model;
+pub mod nuances;
 pub mod pack;
 pub mod planner;
 pub mod radicals;
@@ -42,6 +43,9 @@ pub use model::{
     ContextualSentence, CurriculumManifest, CurriculumStage, ItemId, ItemKind, JlptLevel,
     LevelPack, ManifestEntry, QuantizedCubic, SentenceToken, SkillTrack, StrokeData, StudyItem,
     ThemeMode,
+};
+pub use nuances::{
+    build_nuance_drill_adaptive, NuanceEntry, NuanceKind, NuancePrompt, NUANCE_BANK,
 };
 pub use pack::{
     decode_manifest, decode_pack, encode_manifest, encode_pack, CurriculumCache, PackError,

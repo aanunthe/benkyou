@@ -3,7 +3,8 @@ use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
     build_conjugation_drill_adaptive, build_counter_drill_adaptive, build_keigo_drill,
-    build_transitivity_drill, romaji_to_hiragana, summarize_level, JlptLevel,
+    build_nuance_drill_adaptive, build_transitivity_drill, romaji_to_hiragana, summarize_level,
+    JlptLevel,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,14 +13,16 @@ enum DrillMode {
     Transitivity,
     Keigo,
     Counters,
+    Nuances,
 }
 
 impl DrillMode {
-    const ALL: [DrillMode; 4] = [
+    const ALL: [DrillMode; 5] = [
         DrillMode::Inflections,
         DrillMode::Transitivity,
         DrillMode::Keigo,
         DrillMode::Counters,
+        DrillMode::Nuances,
     ];
 
     fn label(self) -> &'static str {
@@ -28,6 +31,7 @@ impl DrillMode {
             DrillMode::Transitivity => "Transitivity",
             DrillMode::Keigo => "Keigo",
             DrillMode::Counters => "Counters",
+            DrillMode::Nuances => "Nuances",
         }
     }
 }
@@ -58,6 +62,8 @@ pub fn ConjugationView(mut state: AppState) -> Element {
     let mut keigo_prompts = use_signal(|| build_keigo_drill(max_level, *set_seed.read(), 16));
     let mut counter_prompts =
         use_signal(|| build_counter_drill_adaptive(max_level, *set_seed.read(), 16, &init_weak));
+    let mut nuance_prompts =
+        use_signal(|| build_nuance_drill_adaptive(max_level, *set_seed.read(), 16, &init_weak));
     let mut idx = use_signal(|| 0usize);
     let mut answer_input = use_signal(String::new);
     let mut revealed = use_signal(|| false);
@@ -73,6 +79,7 @@ pub fn ConjugationView(mut state: AppState) -> Element {
         DrillMode::Transitivity => trans_prompts.read().len(),
         DrillMode::Keigo => keigo_prompts.read().len(),
         DrillMode::Counters => counter_prompts.read().len(),
+        DrillMode::Nuances => nuance_prompts.read().len(),
     };
     let is_rev = *revealed.read();
     let preview_kana = romaji_to_hiragana(&answer_input.read());
@@ -99,6 +106,9 @@ pub fn ConjugationView(mut state: AppState) -> Element {
             }
             DrillMode::Counters => {
                 counter_prompts.set(build_counter_drill_adaptive(max_level, seed, 16, &weak));
+            }
+            DrillMode::Nuances => {
+                nuance_prompts.set(build_nuance_drill_adaptive(max_level, seed, 16, &weak));
             }
         }
         mode.set(target_mode);
@@ -135,6 +145,7 @@ pub fn ConjugationView(mut state: AppState) -> Element {
             DrillMode::Transitivity => "Transitivity complete",
             DrillMode::Keigo => "Keigo complete",
             DrillMode::Counters => "Counters complete",
+            DrillMode::Nuances => "Nuances complete",
         };
         return rsx! {
             div { class: "stack-md",
@@ -641,6 +652,99 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                                 answer_input.set(String::new());
                                 revealed.set(false);
                                 check_status.set(None);
+                                card_started_at.set(Utc::now());
+                            },
+                            if cur_num >= total_num { "Finish set" } else { "Next" }
+                        }
+                    }
+                }
+            }
+        }
+        DrillMode::Nuances => {
+            let prompt = nuance_prompts.read()[cur_idx].clone();
+            let stage_for_choice = prompt.stage;
+            let expected_idx = prompt.expected_index;
+            let kind_code = prompt.kind.code();
+            let opt0 = prompt.options[0].clone();
+            let opt1 = prompt.options[1].clone();
+            let picked_idx = *chosen_opt.read();
+
+            rsx! {
+                div { class: "stack-md",
+                    {top_bar}
+
+                    div { class: "conj-card stack-sm",
+                        div { class: "row-between",
+                            span { class: "conj-form-tag", "{prompt.kind.label()}" }
+                            span { class: "caption quiet", "{prompt.level} · {prompt.cue}" }
+                        }
+                        div { class: "prompt-center",
+                            div { class: "jp", lang: "ja", style: "font-size: clamp(1.35rem, 3.8vw + 0.6rem, 1.85rem); font-weight: 500; color: var(--ink); line-height: 1.55;",
+                                "{prompt.cloze_jp}"
+                            }
+                            div { class: "body-sm muted", "{prompt.cloze_en}" }
+                        }
+                    }
+
+                    if !is_rev {
+                        div { class: "grammar-choices",
+                            for (opt_i, label) in [opt0, opt1].into_iter().enumerate() {
+                                button {
+                                    r#type: "button",
+                                    class: "grammar-choice-btn jp",
+                                    lang: "ja",
+                                    onclick: move |_| {
+                                        let ok = opt_i == expected_idx;
+                                        let elapsed_ms = (Utc::now() - *card_started_at.read())
+                                            .num_milliseconds()
+                                            .clamp(0, 120_000) as u32;
+                                        state.record_conjugation_attempt(
+                                            stage_for_choice,
+                                            elapsed_ms,
+                                            ok,
+                                            Some(kind_code),
+                                        );
+                                        if ok {
+                                            let c = *correct_count.read() + 1;
+                                            correct_count.set(c);
+                                        }
+                                        chosen_opt.set(Some(opt_i));
+                                        check_status.set(Some(ok));
+                                        revealed.set(true);
+                                    },
+                                    "{label}"
+                                }
+                            }
+                        }
+                    } else {
+                        if let Some(ok) = *check_status.read() {
+                            div {
+                                class: if ok { "notice ok" } else { "notice error" },
+                                if ok {
+                                    "Correct: {prompt.expected}"
+                                } else if let Some(pi) = picked_idx {
+                                    "Picked {prompt.options[pi]}. Expected {prompt.expected}."
+                                } else {
+                                    "Answer: {prompt.expected}."
+                                }
+                            }
+                        }
+                        div { class: "formation-box",
+                            div { class: "caption muted jp", lang: "ja",
+                                "{prompt.expected}  vs  {prompt.distractor}"
+                            }
+                            div { class: "caption quiet", "{prompt.note}" }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "btn btn-primary btn-block",
+                            "data-kbd": "enter",
+                            onclick: move |_| {
+                                let next_i = *idx.read() + 1;
+                                idx.set(next_i);
+                                revealed.set(false);
+                                check_status.set(None);
+                                chosen_opt.set(None);
                                 card_started_at.set(Utc::now());
                             },
                             if cur_num >= total_num { "Finish set" } else { "Next" }

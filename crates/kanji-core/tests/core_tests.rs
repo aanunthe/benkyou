@@ -1675,6 +1675,69 @@ fn semantic_radicals_lookup_search_and_corpus_coverage() {
 }
 
 #[test]
+fn nuances_homophones_and_synonyms_drill_scoping() {
+    use kanji_core::{build_nuance_drill_adaptive, NuanceKind, NUANCE_BANK};
+
+    assert!(
+        NUANCE_BANK.len() >= 70,
+        "expected >=70 nuance entries, got {}",
+        NUANCE_BANK.len()
+    );
+    let mut ids = std::collections::HashSet::new();
+    let mut per_level = [0usize; 5];
+    let mut hom_count = 0usize;
+    let mut syn_count = 0usize;
+    for e in NUANCE_BANK {
+        assert!(ids.insert(e.id), "duplicate nuance id: {}", e.id);
+        assert!(e.cloze_jp.contains("＿＿"), "missing blank in {}", e.id);
+        assert!(!e.cloze_en.trim().is_empty() && !e.note.trim().is_empty());
+        assert_ne!(e.correct, e.distractor, "identical options on {}", e.id);
+        match e.kind {
+            NuanceKind::Homophone => hom_count += 1,
+            NuanceKind::Synonym => syn_count += 1,
+        }
+        let idx = match e.level {
+            JlptLevel::N5 => 0,
+            JlptLevel::N4 => 1,
+            JlptLevel::N3 => 2,
+            JlptLevel::N2 => 3,
+            JlptLevel::N1 => 4,
+        };
+        per_level[idx] += 1;
+    }
+    assert!(hom_count >= 35 && syn_count >= 30);
+    assert!(per_level.iter().all(|&c| c >= 12), "uneven level counts: {per_level:?}");
+
+    let empty = std::collections::BTreeMap::new();
+    assert!(build_nuance_drill_adaptive(JlptLevel::N5, 1, 0, &empty).is_empty());
+    let n5 = build_nuance_drill_adaptive(JlptLevel::N5, 77, 100, &empty);
+    assert_eq!(n5.len(), per_level[0]);
+    assert!(n5.iter().all(|p| p.level == JlptLevel::N5));
+    for p in &n5 {
+        assert!(p.matches_choice(p.expected_index));
+        assert!(!p.matches_choice(1 - p.expected_index));
+        assert_eq!(p.options[p.expected_index], p.expected);
+    }
+
+    // Adaptive weakness boosting favors homophones when nuance_homophone weakness is elevated.
+    let mut weak = std::collections::BTreeMap::new();
+    weak.insert(NuanceKind::Homophone.code().to_string(), 8);
+    let mut base_hom = 0usize;
+    let mut boost_hom = 0usize;
+    for s in 1..=20u64 {
+        base_hom += build_nuance_drill_adaptive(JlptLevel::N2, s * 41, 16, &empty)
+            .iter()
+            .filter(|p| p.kind == NuanceKind::Homophone)
+            .count();
+        boost_hom += build_nuance_drill_adaptive(JlptLevel::N2, s * 41, 16, &weak)
+            .iter()
+            .filter(|p| p.kind == NuanceKind::Homophone)
+            .count();
+    }
+    assert!(boost_hom > base_hom, "expected homophone boost: {boost_hom} vs {base_hom}");
+}
+
+#[test]
 fn full_corpus_stress_and_legacy_backup_compat() {
     use kanji_core::{AdaptiveProfile, BackupSnapshot};
 
