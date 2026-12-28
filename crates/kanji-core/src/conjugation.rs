@@ -375,6 +375,59 @@ pub const LEXEME_BANK: &[Lexeme] = &[
     lex(JlptLevel::N1, "著しい", "いちじるしい", "remarkable / marked", WordClass::IAdj),
     lex(JlptLevel::N1, "潔い", "いさぎよい", "graceful / resolute", WordClass::IAdj),
     lex(JlptLevel::N1, "顕著", "けんちょ", "conspicuous / notable", WordClass::NaAdj),
+    // --- Wave 6 expansion (+52 unique N5-N1 lexemes -> 184 total) ---
+    lex(JlptLevel::N5, "使う", "つかう", "to use", WordClass::Godan),
+    lex(JlptLevel::N5, "歩く", "あるく", "to walk", WordClass::Godan),
+    lex(JlptLevel::N5, "脱ぐ", "ぬぐ", "to take off (clothes)", WordClass::Godan),
+    lex(JlptLevel::N5, "貸す", "かす", "to lend", WordClass::Godan),
+    lex(JlptLevel::N5, "持つ", "もつ", "to hold / carry", WordClass::Godan),
+    lex(JlptLevel::N5, "飛ぶ", "とぶ", "to fly / jump", WordClass::Godan),
+    lex(JlptLevel::N5, "休む", "やすむ", "to rest / be absent", WordClass::Godan),
+    lex(JlptLevel::N5, "乗る", "のる", "to ride / board", WordClass::Godan),
+    lex(JlptLevel::N5, "浴びる", "あびる", "to take a shower", WordClass::Ichidan),
+    lex(JlptLevel::N5, "着る", "きる", "to wear (upper body)", WordClass::Ichidan),
+    lex(JlptLevel::N5, "安い", "やすい", "inexpensive / cheap", WordClass::IAdj),
+    lex(JlptLevel::N5, "寒い", "さむい", "cold (weather)", WordClass::IAdj),
+    lex(JlptLevel::N4, "洗う", "あらう", "to wash", WordClass::Godan),
+    lex(JlptLevel::N4, "置く", "おく", "to put / place", WordClass::Godan),
+    lex(JlptLevel::N4, "注ぐ", "そそぐ", "to pour", WordClass::Godan),
+    lex(JlptLevel::N4, "押す", "おす", "to push / press", WordClass::Godan),
+    lex(JlptLevel::N4, "打つ", "うつ", "to hit / type", WordClass::Godan),
+    lex(JlptLevel::N4, "並ぶ", "ならぶ", "to line up", WordClass::Godan),
+    lex(JlptLevel::N4, "頼む", "たのむ", "to ask / request", WordClass::Godan),
+    lex(JlptLevel::N4, "祈る", "いのる", "to pray / wish", WordClass::Godan),
+    lex(JlptLevel::N4, "褒める", "ほめる", "to praise", WordClass::Ichidan),
+    lex(JlptLevel::N4, "確かめる", "たしかめる", "to verify", WordClass::Ichidan),
+    lex(JlptLevel::N4, "連絡する", "れんらくする", "to contact", WordClass::Suru),
+    lex(JlptLevel::N4, "甘い", "あまい", "sweet / lenient", WordClass::IAdj),
+    lex(JlptLevel::N3, "習う", "ならう", "to learn", WordClass::Godan),
+    lex(JlptLevel::N3, "磨く", "みがく", "to polish / brush", WordClass::Godan),
+    lex(JlptLevel::N3, "稼ぐ", "かせぐ", "to earn", WordClass::Godan),
+    lex(JlptLevel::N3, "許す", "ゆるす", "to forgive / permit", WordClass::Godan),
+    lex(JlptLevel::N3, "育てる", "そだてる", "to raise / nurture", WordClass::Ichidan),
+    lex(JlptLevel::N3, "並べる", "ならべる", "to arrange", WordClass::Ichidan),
+    lex(JlptLevel::N3, "解決する", "かいけつする", "to solve / resolve", WordClass::Suru),
+    lex(JlptLevel::N3, "参加する", "さんかする", "to participate", WordClass::Suru),
+    lex(JlptLevel::N3, "珍しい", "めずらしい", "rare / unusual", WordClass::IAdj),
+    lex(JlptLevel::N3, "快適", "かいてき", "comfortable / pleasant", WordClass::NaAdj),
+    lex(JlptLevel::N2, "担ぐ", "かつぐ", "to shoulder / carry", WordClass::Godan),
+    lex(JlptLevel::N2, "砕く", "くだく", "to smash / break down", WordClass::Godan),
+    lex(JlptLevel::N2, "尽くす", "つくす", "to devote / exhaust", WordClass::Godan),
+    lex(JlptLevel::N2, "蓄える", "たくわえる", "to store / stockpile", WordClass::Ichidan),
+    lex(JlptLevel::N2, "整える", "ととのえる", "to put in order / prepare", WordClass::Ichidan),
+    lex(JlptLevel::N2, "見直す", "みなおす", "to review / reconsider", WordClass::Godan),
+    lex(JlptLevel::N2, "実施する", "じっしする", "to implement / conduct", WordClass::Suru),
+    lex(JlptLevel::N2, "維持する", "いじする", "to maintain", WordClass::Suru),
+    lex(JlptLevel::N2, "誇らしい", "ほこらしい", "proud", WordClass::IAdj),
+    lex(JlptLevel::N2, "円滑", "えんかつ", "smooth / harmonious", WordClass::NaAdj),
+    lex(JlptLevel::N1, "仰ぐ", "あおぐ", "to look up to / seek", WordClass::Godan),
+    lex(JlptLevel::N1, "紡ぐ", "つむぐ", "to spin (yarn / words)", WordClass::Godan),
+    lex(JlptLevel::N1, "慈しむ", "いつくしむ", "to cherish / care for", WordClass::Godan),
+    lex(JlptLevel::N1, "阻む", "はばむ", "to block / thwart", WordClass::Godan),
+    lex(JlptLevel::N1, "見極める", "みきわめる", "to ascertain / judge clearly", WordClass::Ichidan),
+    lex(JlptLevel::N1, "踏み切る", "ふみきる", "to take the plunge", WordClass::Godan),
+    lex(JlptLevel::N1, "払拭する", "ふっしょくする", "to wipe away / dispel", WordClass::Suru),
+    lex(JlptLevel::N1, "堅牢", "けんろう", "sturdy / robust", WordClass::NaAdj),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1041,7 +1094,7 @@ const fn tpair_alt(
     }
 }
 
-/// 58 authentic JLPT N5-N1 intransitive/transitive (`自動詞・他動詞`) verb pairs
+/// 76 authentic JLPT N5-N1 intransitive/transitive (`自動詞・他動詞`) verb pairs
 /// (with opposite-polarity alternate cloze sentences on key pairs).
 pub const TRANSITIVITY_PAIRS: &[TransitivityPair] = &[
     // N5 (10)
@@ -1108,6 +1161,25 @@ pub const TRANSITIVITY_PAIRS: &[TransitivityPair] = &[
     tpair(JlptLevel::N1, "縮まる", "ちぢまる", "to shrink / narrow", "縮める", "ちぢめる", "to shorten / narrow", "二国間の距離が一段と＿＿。", "The distance between the two nations narrows even further.", false, "Particle が marks the distance shrinking → intransitive 縮まる."),
     tpair(JlptLevel::N1, "固まる", "かたまる", "to harden / solidify", "固める", "かためる", "to solidify / reinforce", "冷めると溶かしたろうが＿＿。", "When cooled, the melted wax hardens.", false, "Particle が marks the wax hardening → intransitive 固まる."),
     tpair(JlptLevel::N1, "崩れる", "くずれる", "to collapse / deteriorate", "崩す", "くずす", "to break / ruin", "無理な予定で体調を＿＿。", "An unreasonable schedule ruins one's health.", true, "Particle を marks health harmed → transitive 崩す."),
+    // --- Wave 6 expansion (+18 unique N4-N1 pairs -> 76 total) ---
+    tpair_alt(JlptLevel::N4, "建つ", "たつ", "to be built", "建てる", "たてる", "to build", "駅の前に新しい図書館が＿＿。", "A new library is built in front of the station.", false, "Particle が marks the library standing/built → intransitive 建つ.", "ここに小さな工房を＿＿。", "We build a small workshop here.", true, "Particle を marks the structure built → transitive 建てる."),
+    tpair(JlptLevel::N4, "動く", "うごく", "to move (by itself)", "動かす", "うごかす", "to move (something)", "スイッチを入れると機械が＿＿。", "Flipping the switch makes the machine move.", false, "Particle が marks the machine moving → intransitive 動く."),
+    tpair(JlptLevel::N4, "鳴る", "なる", "to ring / sound", "鳴らす", "ならす", "to ring (something)", "七時になると目覚ましが＿＿。", "At seven, the alarm goes off.", false, "Particle が marks the alarm sounding → intransitive 鳴る."),
+    tpair(JlptLevel::N4, "起きる", "おきる", "to wake up / get up", "起こす", "おこす", "to wake someone up", "毎朝六時に子どもを＿＿。", "I wake the child up at six every morning.", true, "Particle を marks the person woken → transitive 起こす."),
+    tpair_alt(JlptLevel::N3, "溶ける", "とける", "to melt / dissolve", "溶かす", "とかす", "to melt / dissolve (something)", "鍋でバターをゆっくり＿＿。", "I slowly melt butter in the pan.", true, "Particle を marks the butter melted → transitive 溶かす.", "春の日差しで雪が＿＿。", "Snow melts in the spring sunlight.", false, "Particle が marks snow melting → intransitive 溶ける."),
+    tpair(JlptLevel::N3, "抜ける", "ぬける", "to come out / fall out", "抜く", "ぬく", "to pull out / remove", "使い終わったらコンセントを＿＿。", "I pull out the plug when finished.", true, "Particle を marks the plug unplugged → transitive 抜く."),
+    tpair(JlptLevel::N3, "通る", "とおる", "to pass through", "通す", "とおす", "to pass (something) through", "針の穴に細い糸を＿＿。", "I pass a thin thread through the eye of the needle.", true, "Particle を marks the thread passed through → transitive 通す."),
+    tpair(JlptLevel::N3, "向く", "むく", "to face / suit", "向ける", "むける", "to turn / direct toward", "全員の視線を黒板に＿＿。", "They direct everyone's gaze toward the board.", true, "Particle を marks attention directed → transitive 向ける."),
+    tpair(JlptLevel::N3, "逃げる", "にげる", "to flee / escape", "逃がす", "にがす", "to let escape / miss", "せっかくの機会を＿＿。", "I let a rare opportunity slip away.", true, "Particle を marks the chance missed → transitive 逃がす."),
+    tpair(JlptLevel::N2, "飛ぶ", "とぶ", "to fly", "飛ばす", "とばす", "to send flying / skip", "風が帽子を遠くまで＿＿。", "The wind blows the hat far away.", true, "Particle を marks the hat sent flying → transitive 飛ばす."),
+    tpair_alt(JlptLevel::N2, "焦げる", "こげる", "to burn / scorch", "焦がす", "こがす", "to scorch / char", "火が強すぎて魚が＿＿。", "The flame is too high and the fish burns.", false, "Particle が marks the fish scorching → intransitive 焦げる.", "うっかりトーストを＿＿。", "I carelessly burn the toast.", true, "Particle を marks the toast scorched → transitive 焦がす."),
+    tpair(JlptLevel::N2, "冷める", "さめる", "to cool down (interest/food)", "冷ます", "さます", "to let cool down", "熱いスープを少し＿＿。", "I let the hot soup cool slightly.", true, "Particle を marks soup cooled → transitive 冷ます."),
+    tpair(JlptLevel::N2, "戻る", "もどる", "to return / go back", "戻す", "もどす", "to put back / return", "読んだ本を棚に＿＿。", "I put the book I read back on the shelf.", true, "Particle を marks the book returned → transitive 戻す."),
+    tpair(JlptLevel::N2, "詰まる", "つまる", "to get clogged / packed", "詰める", "つめる", "to pack / stuff", "スーツケースに衣類を＿＿。", "I pack clothes into the suitcase.", true, "Particle を marks clothes packed → transitive 詰める."),
+    tpair_alt(JlptLevel::N1, "緩む", "ゆるむ", "to loosen / slacken", "緩める", "ゆるめる", "to loosen / ease", "厳しい規制を段階的に＿＿。", "They gradually loosen strict regulations.", true, "Particle を marks rules eased → transitive 緩める.", "緊張がようやく＿＿。", "Tension finally eases.", false, "Particle が marks tension loosening → intransitive 緩む."),
+    tpair(JlptLevel::N1, "潤う", "うるおう", "to grow moist / prosper", "潤す", "うるおす", "to moisten / enrich", "のどを温かいお茶で＿＿。", "I moisten my throat with warm tea.", true, "Particle を marks the throat moistened → transitive 潤す."),
+    tpair(JlptLevel::N1, "鈍る", "にぶる", "to grow dull / blunt", "鈍らせる", "にぶらせる", "to dull / blunt (something)", "油断が危機感を＿＿。", "Complacency dulls one's sense of urgency.", true, "Particle を marks urgency dulled → transitive 鈍らせる."),
+    tpair_alt(JlptLevel::N1, "澄む", "すむ", "to grow clear / pure", "澄ます", "すます", "to strain (ears) / clarify", "遠くの鐘の音に耳を＿＿。", "I strain my ears to catch the distant bell.", true, "Particle を marks ears focused → transitive 澄ます.", "秋になると空が高く＿＿。", "In autumn, the sky grows high and clear.", false, "Particle が marks the sky clearing → intransitive 澄む."),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

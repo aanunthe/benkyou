@@ -749,8 +749,8 @@ fn conjugation_engine_and_confusable_matrix() {
 
     // Every lexeme x applicable form produces non-empty output (except inanimate ある impossible forms).
     assert!(
-        LEXEME_BANK.len() >= 130,
-        "expected >=130 lexemes in LEXEME_BANK, got {}",
+        LEXEME_BANK.len() >= 180,
+        "expected >=180 lexemes in LEXEME_BANK, got {}",
         LEXEME_BANK.len()
     );
     let mut seen_lex = std::collections::HashSet::new();
@@ -866,8 +866,8 @@ fn conjugation_engine_and_confusable_matrix() {
 
     // Transitivity pairs (>=55 unique pairs, balanced answers, alternate clozes, exact matching).
     assert!(
-        TRANSITIVITY_PAIRS.len() >= 55,
-        "expected >=55 transitivity pairs, got {}",
+        TRANSITIVITY_PAIRS.len() >= 75,
+        "expected >=75 transitivity pairs, got {}",
         TRANSITIVITY_PAIRS.len()
     );
     let mut seen_pairs = std::collections::HashSet::new();
@@ -1409,8 +1409,8 @@ fn counter_drill_euphony_and_scoping() {
     use kanji_core::{build_counter_drill, CounterKind, COUNTER_ENTRIES};
 
     assert!(
-        COUNTER_ENTRIES.len() >= 110,
-        "expected >=110 counter entries, got {}",
+        COUNTER_ENTRIES.len() >= 155,
+        "expected >=155 counter entries, got {}",
         COUNTER_ENTRIES.len()
     );
     let mut seen = std::collections::HashSet::new();
@@ -1459,6 +1459,14 @@ fn counter_drill_euphony_and_scoping() {
     assert_eq!(find_kana(CounterKind::Nichi, 14), "じゅうよっか");
     assert_eq!(find_kana(CounterKind::Nichi, 20), "はつか");
     assert_eq!(find_kana(CounterKind::Nichi, 24), "にじゅうよっか");
+    assert_eq!(find_kana(CounterKind::Sai, 1), "いっさい");
+    assert_eq!(find_kana(CounterKind::Sai, 20), "はたち");
+    assert_eq!(find_kana(CounterKind::Chaku, 1), "いっちゃく");
+    assert_eq!(find_kana(CounterKind::Soku, 3), "さんぞく");
+    assert_eq!(find_kana(CounterKind::Wa, 3), "さんわ");
+    assert_eq!(find_kana(CounterKind::Ken, 3), "さんげん");
+    assert_eq!(find_kana(CounterKind::Haku, 1), "いっぱく");
+    assert_eq!(find_kana(CounterKind::Haku, 3), "さんぱく");
 
     // N5 scoping & romaji/hiragana/alt matching.
     let n5 = build_counter_drill(JlptLevel::N5, 101, 20);

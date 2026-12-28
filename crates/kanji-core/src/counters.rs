@@ -1,5 +1,5 @@
 //! Pure-Rust deterministic Japanese counters & numbers drill engine (`助数詞`).
-//! Covers 15 high-frequency JLPT N5-N4 counters with exact rendaku / gemination
+//! Covers 21 high-frequency JLPT N5-N4 counters with exact rendaku / gemination
 //! (`いっぽん`, `さんぼん`, `ろっぽん`, `いっぴき`, `さんびき`, `ついたち`, `はつか`, etc.).
 
 use crate::model::{CurriculumStage, JlptLevel};
@@ -24,10 +24,16 @@ pub enum CounterKind {
     KaiFloor,
     KaiTimes,
     Nichi,
+    Sai,
+    Chaku,
+    Soku,
+    Wa,
+    Ken,
+    Haku,
 }
 
 impl CounterKind {
-    pub const ALL: [CounterKind; 15] = [
+    pub const ALL: [CounterKind; 21] = [
         CounterKind::Tsu,
         CounterKind::Nin,
         CounterKind::Hon,
@@ -43,6 +49,12 @@ impl CounterKind {
         CounterKind::KaiFloor,
         CounterKind::KaiTimes,
         CounterKind::Nichi,
+        CounterKind::Sai,
+        CounterKind::Chaku,
+        CounterKind::Soku,
+        CounterKind::Wa,
+        CounterKind::Ken,
+        CounterKind::Haku,
     ];
 
     pub fn code(self) -> &'static str {
@@ -62,6 +74,12 @@ impl CounterKind {
             CounterKind::KaiFloor => "counter_kai_floor",
             CounterKind::KaiTimes => "counter_kai_times",
             CounterKind::Nichi => "counter_nichi",
+            CounterKind::Sai => "counter_sai",
+            CounterKind::Chaku => "counter_chaku",
+            CounterKind::Soku => "counter_soku",
+            CounterKind::Wa => "counter_wa",
+            CounterKind::Ken => "counter_ken",
+            CounterKind::Haku => "counter_haku",
         }
     }
 
@@ -82,6 +100,12 @@ impl CounterKind {
             CounterKind::KaiFloor => "階",
             CounterKind::KaiTimes => "回",
             CounterKind::Nichi => "日",
+            CounterKind::Sai => "歳",
+            CounterKind::Chaku => "着",
+            CounterKind::Soku => "足",
+            CounterKind::Wa => "羽",
+            CounterKind::Ken => "軒",
+            CounterKind::Haku => "泊",
         }
     }
 
@@ -102,6 +126,12 @@ impl CounterKind {
             CounterKind::KaiFloor => "Building floors (〜階)",
             CounterKind::KaiTimes => "Times / occurrences (〜回)",
             CounterKind::Nichi => "Days of month (〜日)",
+            CounterKind::Sai => "Age in years (〜歳)",
+            CounterKind::Chaku => "Garments & suits (〜着)",
+            CounterKind::Soku => "Pairs of footwear (〜足)",
+            CounterKind::Wa => "Birds & rabbits (〜羽)",
+            CounterKind::Ken => "Houses & shops (〜軒)",
+            CounterKind::Haku => "Nights of stay (〜泊)",
         }
     }
 
@@ -114,14 +144,20 @@ impl CounterKind {
             | CounterKind::Dai
             | CounterKind::Ji
             | CounterKind::Fun
-            | CounterKind::En => JlptLevel::N5,
+            | CounterKind::En
+            | CounterKind::Sai => JlptLevel::N5,
             CounterKind::Hiki
             | CounterKind::Ko
             | CounterKind::Hai
             | CounterKind::Satsu
             | CounterKind::KaiFloor
             | CounterKind::KaiTimes
-            | CounterKind::Nichi => JlptLevel::N4,
+            | CounterKind::Nichi
+            | CounterKind::Chaku
+            | CounterKind::Soku
+            | CounterKind::Wa
+            | CounterKind::Ken
+            | CounterKind::Haku => JlptLevel::N4,
         }
     }
 
@@ -299,6 +335,57 @@ pub const COUNTER_ENTRIES: &[CounterEntry] = &[
     c(CounterKind::Nichi, 14, "14日", "じゅうよっか", None, "Combines じゅう + special よっか."),
     c(CounterKind::Nichi, 20, "20日", "はつか", None, "Special native reading for the 20th."),
     c(CounterKind::Nichi, 24, "24日", "にじゅうよっか", None, "Combines にじゅう + special よっか."),
+    // 歳 / 才 (age, N5)
+    c(CounterKind::Sai, 1, "1歳", "いっさい", None, "Gemination on 1: いっさい."),
+    c(CounterKind::Sai, 2, "2歳", "にさい", None, "Regular さい on 2."),
+    c(CounterKind::Sai, 3, "3歳", "さんさい", None, "Regular さい on 3."),
+    c(CounterKind::Sai, 7, "7歳", "ななさい", None, "Regular さい on 7."),
+    c(CounterKind::Sai, 6, "6歳", "ろくさい", None, "Regular さい on 6 (no gemination)."),
+    c(CounterKind::Sai, 8, "8歳", "はっさい", Some("はちさい"), "Gemination on 8: はっさい (はちさい also heard)."),
+    c(CounterKind::Sai, 10, "10歳", "じゅっさい", Some("じっさい"), "Gemination on 10: じゅっさい (formal: じっさい)."),
+    c(CounterKind::Sai, 20, "20歳", "はたち", Some("にじゅっさい"), "Traditional irregular reading for age 20: はたち."),
+    // 着 (garments & suits, N4)
+    c(CounterKind::Chaku, 1, "1着", "いっちゃく", None, "Gemination on 1: いっちゃく."),
+    c(CounterKind::Chaku, 2, "2着", "にちゃく", None, "Regular ちゃく on 2."),
+    c(CounterKind::Chaku, 3, "3着", "さんちゃく", None, "Regular ちゃく on 3."),
+    c(CounterKind::Chaku, 4, "4着", "よんちゃく", None, "Regular ちゃく on 4."),
+    c(CounterKind::Chaku, 6, "6着", "ろくちゃく", None, "Regular ちゃく on 6."),
+    c(CounterKind::Chaku, 8, "8着", "はっちゃく", Some("はちちゃく"), "Gemination on 8: はっちゃく."),
+    c(CounterKind::Chaku, 10, "10着", "じゅっちゃく", Some("じっちゃく"), "Gemination on 10: じゅっちゃく."),
+    // 足 (pairs of footwear, N4)
+    c(CounterKind::Soku, 1, "1足", "いっそく", None, "Gemination on 1: いっそく."),
+    c(CounterKind::Soku, 2, "2足", "にそく", None, "Regular そく on 2."),
+    c(CounterKind::Soku, 3, "3足", "さんぞく", Some("さんそく"), "Rendaku after ん: さんぞく (さんそく also heard)."),
+    c(CounterKind::Soku, 4, "4足", "よんそく", None, "Regular そく on 4."),
+    c(CounterKind::Soku, 6, "6足", "ろくそく", None, "Regular そく on 6."),
+    c(CounterKind::Soku, 8, "8足", "はっそく", Some("はちそく"), "Gemination on 8: はっそく."),
+    c(CounterKind::Soku, 10, "10足", "じゅっそく", Some("じっそく"), "Gemination on 10: じゅっそく."),
+    // 羽 (birds & rabbits, N4)
+    c(CounterKind::Wa, 1, "1羽", "いちわ", None, "Regular わ on 1."),
+    c(CounterKind::Wa, 2, "2羽", "にわ", None, "Regular わ on 2."),
+    c(CounterKind::Wa, 3, "3羽", "さんわ", Some("さんば"), "Modern さんわ (traditional rendaku: さんば)."),
+    c(CounterKind::Wa, 4, "4羽", "よんわ", Some("よわ"), "Regular よんわ (traditional: よわ)."),
+    c(CounterKind::Wa, 6, "6羽", "ろくわ", Some("ろっぱ"), "Modern ろくわ (traditional: ろっぱ)."),
+    c(CounterKind::Wa, 8, "8羽", "はちわ", None, "Regular わ on 8."),
+    c(CounterKind::Wa, 10, "10羽", "じゅうわ", Some("じっぱ"), "Modern じゅうわ (traditional: じっぱ)."),
+    // 軒 (houses & shops, N4)
+    c(CounterKind::Ken, 1, "1軒", "いっけん", None, "Gemination on 1: いっけん."),
+    c(CounterKind::Ken, 2, "2軒", "にけん", None, "Regular けん on 2."),
+    c(CounterKind::Ken, 3, "3軒", "さんげん", Some("さんけん"), "Rendaku after ん: さんげん (さんけん also accepted)."),
+    c(CounterKind::Ken, 4, "4軒", "よんけん", None, "Regular けん on 4."),
+    c(CounterKind::Ken, 5, "5軒", "ごけん", None, "Regular けん on 5."),
+    c(CounterKind::Ken, 6, "6軒", "ろっけん", None, "Gemination on 6: ろっけん."),
+    c(CounterKind::Ken, 8, "8軒", "はっけん", Some("はちけん"), "Gemination on 8: はっけん."),
+    c(CounterKind::Ken, 10, "10軒", "じゅっけん", Some("じっけん"), "Gemination on 10: じゅっけん."),
+    // 泊 (nights of stay, N4)
+    c(CounterKind::Haku, 1, "1泊", "いっぱく", None, "Gemination + p-shift: いっぱく."),
+    c(CounterKind::Haku, 2, "2泊", "にはく", None, "Regular はく on 2."),
+    c(CounterKind::Haku, 3, "3泊", "さんぱく", Some("さんはく"), "p-shift after ん: さんぱく."),
+    c(CounterKind::Haku, 4, "4泊", "よんはく", None, "Regular はく on 4."),
+    c(CounterKind::Haku, 5, "5泊", "ごはく", None, "Regular はく on 5."),
+    c(CounterKind::Haku, 6, "6泊", "ろっぱく", None, "Gemination + p-shift: ろっぱく."),
+    c(CounterKind::Haku, 8, "8泊", "はっぱく", Some("はちはく"), "Gemination + p-shift: はっぱく."),
+    c(CounterKind::Haku, 10, "10泊", "じゅっぱく", Some("じっぱく"), "Gemination + p-shift: じゅっぱく."),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
