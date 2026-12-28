@@ -10,6 +10,7 @@ pub mod exam;
 pub mod model;
 pub mod pack;
 pub mod planner;
+pub mod radicals;
 pub mod reading;
 pub mod romaji;
 pub mod sentence_order;
@@ -48,6 +49,10 @@ pub use pack::{
 pub use planner::{
     compute_plan_projection, upcoming_jlpt_dates, CertificationPlan, PaceAssessment,
     PlanProjection, StageMilestone,
+};
+pub use radicals::{
+    format_radical_summary, radical_by_glyph, radical_by_number, radical_matches_query,
+    RadicalInfo, CORE_RADICALS,
 };
 pub use reading::{
     build_reading_drill, tokenize_passage, GlossToken, ReadingPassage, ReadingPrompt,

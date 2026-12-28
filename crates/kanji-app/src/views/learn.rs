@@ -219,20 +219,17 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                                             "{item.onyomi.join(\", \")}"
                                         }
                                     }
-                                    if item.radical.is_some() || !item.components.is_empty() {
+                                    if let Some(rad_line) = kanji_core::format_radical_summary(
+                                        item.radical_number,
+                                        item.radical.as_deref(),
+                                    ) {
                                         div { class: "caption quiet jp", lang: "ja",
-                                            if let Some(rad) = &item.radical {
-                                                "Radical {rad}"
-                                                if let Some(n) = item.radical_number {
-                                                    " ({n})"
-                                                }
-                                            }
-                                            if item.radical.is_some() && !item.components.is_empty() {
-                                                "  "
-                                            }
-                                            if !item.components.is_empty() {
-                                                "{item.components.iter().take(6).cloned().collect::<Vec<_>>().join(\" \")}"
-                                            }
+                                            "{rad_line}"
+                                        }
+                                    }
+                                    if !item.components.is_empty() {
+                                        div { class: "caption quiet jp", lang: "ja",
+                                            "Parts: {item.components.iter().take(6).cloned().collect::<Vec<_>>().join(\" \")}"
                                         }
                                     }
                                 }
@@ -495,20 +492,17 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                                         "{item.onyomi.join(\", \")}"
                                     }
                                 }
-                                if item.radical.is_some() || !item.components.is_empty() {
+                                if let Some(rad_line) = kanji_core::format_radical_summary(
+                                    item.radical_number,
+                                    item.radical.as_deref(),
+                                ) {
                                     div { class: "caption quiet jp", lang: "ja",
-                                        if let Some(rad) = &item.radical {
-                                            "Radical {rad}"
-                                            if let Some(n) = item.radical_number {
-                                                " ({n})"
-                                            }
-                                        }
-                                        if item.radical.is_some() && !item.components.is_empty() {
-                                            "  "
-                                        }
-                                        if !item.components.is_empty() {
-                                            "{item.components.iter().take(6).cloned().collect::<Vec<_>>().join(\" \")}"
-                                        }
+                                        "{rad_line}"
+                                    }
+                                }
+                                if !item.components.is_empty() {
+                                    div { class: "caption quiet jp", lang: "ja",
+                                        "Parts: {item.components.iter().take(6).cloned().collect::<Vec<_>>().join(\" \")}"
                                     }
                                 }
                             }

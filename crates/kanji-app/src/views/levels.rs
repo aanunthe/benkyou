@@ -3,8 +3,8 @@ use crate::state::{AppRoute, AppState};
 use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
-    hiragana_to_katakana, katakana_to_hiragana, romaji_to_hiragana, summarize_level, ItemKind,
-    JlptLevel, SkillTrack,
+    hiragana_to_katakana, katakana_to_hiragana, radical_by_glyph, radical_by_number,
+    radical_matches_query, romaji_to_hiragana, summarize_level, ItemKind, JlptLevel, SkillTrack,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,11 @@ pub fn LevelsView(mut state: AppState) -> Element {
     let mut active_filter = use_signal(|| LevelFilter::All);
     let mut visible_limit = use_signal(|| 120usize);
     let selected_level = *state.selected_level.read();
+    if !state.cache.read().has_pack(selected_level)
+        && *state.loading_level.read() != Some(selected_level)
+    {
+        state.ensure_pack_async(selected_level);
+    }
 
     let Some(manifest) = state.manifest.read().clone() else {
         return rsx! {
@@ -99,36 +104,72 @@ pub fn LevelsView(mut state: AppState) -> Element {
         filter_options.push((LevelFilter::Grammar, count_grammar));
     }
 
-    let matches_query = |e: &kanji_core::ManifestEntry| -> bool {
-        if q.is_empty() {
-            return true;
-        }
-        let reading_hira = katakana_to_hiragana(&e.primary_reading);
-        e.literal.contains(&q)
-            || (!q_hira.is_empty() && (e.literal.contains(&q_hira) || reading_hira.contains(&q_hira)))
-            || (!q_kata.is_empty() && e.literal.contains(&q_kata))
-            || e.primary_reading.to_lowercase().contains(&q)
-            || e.primary_meaning.to_lowercase().contains(&q)
-    };
+    let stage_views: Vec<_> = {
+        let cache_read = state.cache.read();
+        let pack_item_map: std::collections::HashMap<_, _> = cache_read
+            .pack(selected_level)
+            .map(|pack| {
+                pack.items
+                    .iter()
+                    .filter(|it| it.kind == ItemKind::Kanji)
+                    .map(|it| (it.id, it))
+                    .collect()
+            })
+            .unwrap_or_default();
 
-    let stage_views: Vec<_> = summary
-        .stages
-        .iter()
-        .filter_map(|st| {
-            let entries = manifest.entries_in_stage(st.stage);
-            let filtered: Vec<_> = entries
-                .into_iter()
-                .filter(|e| cur_filter.matches(e.kind) && matches_query(e))
-                .cloned()
-                .collect();
-            let locked = !st.is_unlocked;
-            if !locked && filtered.is_empty() && (cur_filter != LevelFilter::All || !q.is_empty()) {
-                None
-            } else {
-                Some((st.clone(), filtered))
+        let matches_query = |e: &kanji_core::ManifestEntry| -> bool {
+            if q.is_empty() {
+                return true;
             }
-        })
-        .collect();
+            let reading_hira = katakana_to_hiragana(&e.primary_reading);
+            if e.literal.contains(&q)
+                || (!q_hira.is_empty()
+                    && (e.literal.contains(&q_hira) || reading_hira.contains(&q_hira)))
+                || (!q_kata.is_empty() && e.literal.contains(&q_kata))
+                || e.primary_reading.to_lowercase().contains(&q)
+                || e.primary_meaning.to_lowercase().contains(&q)
+            {
+                return true;
+            }
+            if e.kind == ItemKind::Kanji {
+                if let Some(it) = pack_item_map.get(&e.id) {
+                    if it.components.iter().any(|c| c.contains(&q))
+                        || it.radical.as_deref().is_some_and(|r| r.contains(&q))
+                    {
+                        return true;
+                    }
+                    if let Some(rad_info) = it
+                        .radical_number
+                        .and_then(radical_by_number)
+                        .or_else(|| it.radical.as_deref().and_then(radical_by_glyph))
+                    {
+                        return radical_matches_query(rad_info, &q);
+                    }
+                }
+            }
+            false
+        };
+
+        summary
+            .stages
+            .iter()
+            .filter_map(|st| {
+                let entries = manifest.entries_in_stage(st.stage);
+                let filtered: Vec<_> = entries
+                    .into_iter()
+                    .filter(|e| cur_filter.matches(e.kind) && matches_query(e))
+                    .cloned()
+                    .collect();
+                let locked = !st.is_unlocked;
+                if !locked && filtered.is_empty() && (cur_filter != LevelFilter::All || !q.is_empty())
+                {
+                    None
+                } else {
+                    Some((st.clone(), filtered))
+                }
+            })
+            .collect()
+    };
     let total_matches: usize = stage_views.iter().map(|(_, f)| f.len()).sum();
 
     rsx! {
@@ -170,7 +211,7 @@ pub fn LevelsView(mut state: AppState) -> Element {
             div { class: "stack-xs",
                 input {
                     class: "input",
-                    placeholder: "Search kanji, kana, romaji, or English",
+                    placeholder: "Search kanji, radical, kana, romaji, or English",
                     value: "{query}",
                     oninput: move |e| {
                         query.set(e.value());

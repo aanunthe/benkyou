@@ -1598,6 +1598,83 @@ fn edge_cases_sentence_order_reading_and_counters() {
 }
 
 #[test]
+fn semantic_radicals_lookup_search_and_corpus_coverage() {
+    use kanji_core::{
+        format_radical_summary, radical_by_glyph, radical_by_number, radical_matches_query,
+        CORE_RADICALS,
+    };
+
+    assert!(
+        CORE_RADICALS.len() >= 100,
+        "expected >=100 core radicals, got {}",
+        CORE_RADICALS.len()
+    );
+    let mut seen_nums = std::collections::HashSet::new();
+    let mut seen_glyphs = std::collections::HashSet::new();
+    let mut prev_num = 0u8;
+    for r in CORE_RADICALS {
+        assert!((1..=214).contains(&r.number), "invalid Kangxi number: {}", r.number);
+        assert!(r.number > prev_num, "radicals must be strictly sorted by Kangxi number: {} after {}", r.number, prev_num);
+        prev_num = r.number;
+        assert!(seen_nums.insert(r.number), "duplicate radical number: {}", r.number);
+        assert!(seen_glyphs.insert(r.glyph), "duplicate canonical radical glyph: {}", r.glyph);
+        assert!(!r.name_jp.is_empty() && !r.name_romaji.is_empty() && !r.meaning.is_empty());
+        assert!(r.strokes > 0 && !r.note.is_empty() && !r.examples.is_empty());
+    }
+
+    // Lookup by number, canonical glyph, and positional variant.
+    let water = radical_by_number(85).expect("water radical #85");
+    assert_eq!(water.glyph, "水");
+    assert_eq!(radical_by_glyph("氵"), Some(water));
+    assert_eq!(radical_by_glyph("水"), Some(water));
+    assert_eq!(radical_by_glyph("   "), None);
+    assert_eq!(radical_by_number(0), None);
+    assert_eq!(radical_by_number(215), None);
+
+    // Search matching across glyph, variant, kana, katakana, romaji, English, and #number.
+    assert!(radical_matches_query(water, "水"));
+    assert!(radical_matches_query(water, "氵"));
+    assert!(radical_matches_query(water, "さんずい"));
+    assert!(radical_matches_query(water, "サンズイ"));
+    assert!(radical_matches_query(water, "sanzui"));
+    assert!(radical_matches_query(water, "liquid"));
+    assert!(radical_matches_query(water, "#85"));
+    assert!(!radical_matches_query(water, "#86"));
+    assert!(!radical_matches_query(water, "fire"));
+    assert!(!radical_matches_query(water, "   "));
+
+    // Formatted summary & fallback for rare radical outside CORE_RADICALS.
+    let summary = format_radical_summary(Some(85), Some("水")).unwrap();
+    assert!(summary.contains("水/氵") && summary.contains("さんずい") && summary.contains("#85"));
+    let fallback = format_radical_summary(Some(214), Some("龠")).unwrap();
+    assert_eq!(fallback, "Radical 龠 (#214)");
+    assert_eq!(format_radical_summary(None, None), None);
+
+    // Corpus coverage across all 2,211 JLPT N5-N1 kanji in data packs.
+    let (_, items) = load_all_items();
+    let mut total_kanji = 0usize;
+    let mut covered_kanji = 0usize;
+    for it in items.values().filter(|it| it.kind == ItemKind::Kanji) {
+        total_kanji += 1;
+        if it
+            .radical_number
+            .and_then(radical_by_number)
+            .or_else(|| it.radical.as_deref().and_then(radical_by_glyph))
+            .is_some()
+        {
+            covered_kanji += 1;
+        }
+    }
+    assert!(total_kanji >= 2_200);
+    let pct = covered_kanji as f32 / total_kanji as f32;
+    assert!(
+        pct >= 0.95,
+        "expected >=95% JLPT kanji covered by CORE_RADICALS, got {covered_kanji}/{total_kanji} ({:.1}%)",
+        pct * 100.0
+    );
+}
+
+#[test]
 fn full_corpus_stress_and_legacy_backup_compat() {
     use kanji_core::{AdaptiveProfile, BackupSnapshot};
 
