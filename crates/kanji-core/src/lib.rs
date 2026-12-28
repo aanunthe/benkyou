@@ -31,7 +31,8 @@ pub use conjugation::{
     WordClass, KEIGO_BANK, LEXEME_BANK, TRANSITIVITY_PAIRS,
 };
 pub use counters::{
-    build_counter_drill, CounterEntry, CounterKind, CounterPrompt, COUNTER_ENTRIES,
+    build_counter_drill, build_counter_drill_adaptive, CounterEntry, CounterKind, CounterPrompt,
+    COUNTER_ENTRIES,
 };
 pub use exam::{
     ExamAttemptRecord, ExamGrade, ExamItemResult, MasteryExamItem, MasteryExamSession,

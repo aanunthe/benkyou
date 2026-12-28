@@ -2,7 +2,7 @@ use crate::state::{AppRoute, AppState};
 use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
-    build_conjugation_drill_adaptive, build_counter_drill, build_keigo_drill,
+    build_conjugation_drill_adaptive, build_counter_drill_adaptive, build_keigo_drill,
     build_transitivity_drill, romaji_to_hiragana, summarize_level, JlptLevel,
 };
 
@@ -56,7 +56,8 @@ pub fn ConjugationView(mut state: AppState) -> Element {
     let mut trans_prompts =
         use_signal(|| build_transitivity_drill(max_level, *set_seed.read(), 16));
     let mut keigo_prompts = use_signal(|| build_keigo_drill(max_level, *set_seed.read(), 16));
-    let mut counter_prompts = use_signal(|| build_counter_drill(max_level, *set_seed.read(), 16));
+    let mut counter_prompts =
+        use_signal(|| build_counter_drill_adaptive(max_level, *set_seed.read(), 16, &init_weak));
     let mut idx = use_signal(|| 0usize);
     let mut answer_input = use_signal(String::new);
     let mut revealed = use_signal(|| false);
@@ -97,7 +98,7 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                 keigo_prompts.set(build_keigo_drill(max_level, seed, 16));
             }
             DrillMode::Counters => {
-                counter_prompts.set(build_counter_drill(max_level, seed, 16));
+                counter_prompts.set(build_counter_drill_adaptive(max_level, seed, 16, &weak));
             }
         }
         mode.set(target_mode);
@@ -532,6 +533,8 @@ pub fn ConjugationView(mut state: AppState) -> Element {
             let prompt_for_submit = prompt.clone();
             let stage_for_submit = prompt.stage;
             let stage_for_reveal = prompt.stage;
+            let code_for_submit = prompt.kind.code();
+            let code_for_reveal = prompt.kind.code();
 
             rsx! {
                 div { class: "stack-md",
@@ -564,7 +567,7 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                                     stage_for_submit,
                                     elapsed_ms,
                                     ok,
-                                    Some("counters"),
+                                    Some(code_for_submit),
                                 );
                                 if ok {
                                     let c = *correct_count.read() + 1;
@@ -595,7 +598,7 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                                         stage_for_reveal,
                                         elapsed_ms,
                                         false,
-                                        Some("counters"),
+                                        Some(code_for_reveal),
                                     );
                                     check_status.set(Some(false));
                                     revealed.set(true);

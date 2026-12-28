@@ -1482,6 +1482,122 @@ fn counter_drill_euphony_and_scoping() {
 }
 
 #[test]
+fn edge_cases_sentence_order_reading_and_counters() {
+    use kanji_core::{
+        build_counter_drill_adaptive, build_reading_drill, build_sentence_order_puzzle,
+        tokenize_passage, AdaptiveProfile, ContextualSentence, CounterKind, FluencyTier,
+        GlossToken, SentenceToken,
+    };
+
+    let mk_sent = |id, jp: &str, en: &str, is_comp, toks: Vec<&str>| ContextualSentence {
+        id,
+        jp_text: jp.to_string(),
+        en_text: en.to_string(),
+        target_reading: String::new(),
+        target_meaning: String::new(),
+        is_compound_fallback: is_comp,
+        tokens: toks
+            .into_iter()
+            .map(|s| SentenceToken {
+                surface: s.to_string(),
+                reading: None,
+                gloss: None,
+                is_target: false,
+            })
+            .collect(),
+    };
+
+    // sentence_order edge cases
+    assert!(build_sentence_order_puzzle(&mk_sent(1, "毎日公園で本を読む。", "Read.", true, vec![]), 1).is_none());
+    assert!(build_sentence_order_puzzle(&mk_sent(2, "毎日公園で本を読む。", "  ", false, vec![]), 1).is_none());
+    assert!(build_sentence_order_puzzle(&mk_sent(3, "本を読む。", "Read a book.", false, vec!["本", "を", "読む", "。"]), 1).is_none());
+
+    for punct in ["。", "！", "？", "!", "?"] {
+        let jp = format!("私は毎日図書館で日本語を勉強する{punct}");
+        let p = build_sentence_order_puzzle(
+            &mk_sent(10, &jp, "I study Japanese at the library every day.", false, vec!["私", "は", "毎日", "図書館", "で", "日本語", "を", "勉強する", punct]),
+            99,
+        )
+        .expect("valid punctuation sentence");
+        assert_eq!(p.trailing_punct, punct);
+        assert_eq!(p.full_expected_sentence(), jp);
+        assert_eq!(p.scrambled_chunks.len(), 4);
+        assert_eq!(p.star_index, 2);
+        // Reject duplicate indices, out-of-bounds, and wrong length.
+        assert!(!p.matches_order(&[0, 0, 1, 2]));
+        assert!(!p.matches_order(&[0, 1, 2, 9]));
+        assert!(!p.matches_order(&[0, 1, 2]));
+    }
+
+    // reading.rs tokenize_passage edge cases (longest match, repeats, empty inputs)
+    assert!(tokenize_passage("", &[]).is_empty());
+    let plain_only = tokenize_passage("あいう", &[]);
+    assert_eq!(plain_only.len(), 1);
+    assert_eq!(plain_only[0].surface, "あいう");
+    assert!(plain_only[0].gloss.is_none());
+
+    let overlap_vocab = [
+        GlossToken { surface: "東京", reading: "とうきょう", gloss: "Tokyo" },
+        GlossToken { surface: "東京都", reading: "とうきょうと", gloss: "Tokyo Metropolis" },
+    ];
+    let segs = tokenize_passage("東京都と東京は広い", &overlap_vocab);
+    let rebuilt: String = segs.iter().map(|s| s.surface.as_str()).collect();
+    assert_eq!(rebuilt, "東京都と東京は広い");
+    assert_eq!(segs[0].surface, "東京都");
+    assert_eq!(segs[0].gloss.as_deref(), Some("Tokyo Metropolis"));
+    assert_eq!(segs[2].surface, "東京");
+    assert_eq!(segs[3].surface, "は広い");
+
+    // build_reading_drill scoping & zero-count
+    assert!(build_reading_drill(JlptLevel::N5, 1, 0).is_empty());
+    for (lvl, expected) in [
+        (JlptLevel::N5, 10),
+        (JlptLevel::N4, 20),
+        (JlptLevel::N3, 30),
+        (JlptLevel::N2, 40),
+        (JlptLevel::N1, 50),
+    ] {
+        assert_eq!(build_reading_drill(lvl, 42, 100).len(), expected);
+    }
+
+    // Silent reading_speed_tier calibration (N1 gets 1.40x headroom vs N5 kanji 1.05x)
+    let mut prof = AdaptiveProfile::default();
+    assert_eq!(prof.reading_speed_tier(CurriculumStage::N5Kanji), None);
+    prof.record_reading_attempt(CurriculumStage::N1Kanji, 25_000, 100, true); // 250 ms/char
+    assert_eq!(prof.reading_speed_tier(CurriculumStage::N1Kanji), Some(FluencyTier::Accelerated)); // <= 280
+    assert_eq!(prof.reading_speed_tier(CurriculumStage::N5Kanji), Some(FluencyTier::Proficient)); // > 210, <= 336
+
+    // counters.rs adaptive boosting & whitespace/empty rejection
+    assert!(build_counter_drill_adaptive(JlptLevel::N5, 1, 0, &std::collections::BTreeMap::new()).is_empty());
+    let mut c_weak = std::collections::BTreeMap::new();
+    c_weak.insert("counter_hon".to_string(), 8);
+    let empty_weak = std::collections::BTreeMap::new();
+    let mut hon_base = 0usize;
+    let mut hon_boost = 0usize;
+    for s in 1..=20u64 {
+        let base = build_counter_drill_adaptive(JlptLevel::N5, s * 53, 12, &empty_weak);
+        let boost = build_counter_drill_adaptive(JlptLevel::N5, s * 53, 12, &c_weak);
+        let mut uniq = std::collections::HashSet::new();
+        for p in &boost {
+            assert!(uniq.insert((p.kind, p.number)), "duplicate counter card in adaptive drill");
+        }
+        hon_base += base.iter().filter(|p| p.kind == CounterKind::Hon).count();
+        hon_boost += boost.iter().filter(|p| p.kind == CounterKind::Hon).count();
+    }
+    assert!(hon_boost > hon_base, "expected counter_hon boost: {hon_boost} vs {hon_base}");
+    let hon1 = build_counter_drill_adaptive(JlptLevel::N5, 7, 100, &empty_weak)
+        .into_iter()
+        .find(|p| p.kind == CounterKind::Hon && p.number == 1)
+        .unwrap();
+    assert!(!hon1.matches_input(""));
+    assert!(!hon1.matches_input("   "));
+    assert!(hon1.matches_input("  ippon  "));
+    assert_eq!(prof.mode_weakness("nonexistent"), 0);
+    prof.record_conjugation_form_outcome("counter_hon", false);
+    assert_eq!(prof.mode_weakness("counter_hon"), 1);
+}
+
+#[test]
 fn full_corpus_stress_and_legacy_backup_compat() {
     use kanji_core::{AdaptiveProfile, BackupSnapshot};
 

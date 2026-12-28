@@ -5,6 +5,7 @@
 use crate::model::{CurriculumStage, JlptLevel};
 use crate::romaji::reading_matches;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CounterKind {
@@ -43,6 +44,26 @@ impl CounterKind {
         CounterKind::KaiTimes,
         CounterKind::Nichi,
     ];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            CounterKind::Tsu => "counter_tsu",
+            CounterKind::Nin => "counter_nin",
+            CounterKind::Hon => "counter_hon",
+            CounterKind::Mai => "counter_mai",
+            CounterKind::Dai => "counter_dai",
+            CounterKind::Ji => "counter_ji",
+            CounterKind::Fun => "counter_fun",
+            CounterKind::En => "counter_en",
+            CounterKind::Hiki => "counter_hiki",
+            CounterKind::Ko => "counter_ko",
+            CounterKind::Hai => "counter_hai",
+            CounterKind::Satsu => "counter_satsu",
+            CounterKind::KaiFloor => "counter_kai_floor",
+            CounterKind::KaiTimes => "counter_kai_times",
+            CounterKind::Nichi => "counter_nichi",
+        }
+    }
 
     pub fn symbol(self) -> &'static str {
         match self {
@@ -314,13 +335,25 @@ fn splitmix64(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Deterministically builds an offline counters drill scoped strictly up to `max_level`.
-pub fn build_counter_drill(max_level: JlptLevel, seed: u64, count: usize) -> Vec<CounterPrompt> {
-    let mut pool: Vec<CounterEntry> = COUNTER_ENTRIES
-        .iter()
-        .copied()
-        .filter(|e| e.kind.level() <= max_level)
-        .collect();
+/// Deterministically builds an offline counters drill scoped strictly up to `max_level`,
+/// repeating counter kinds with recorded weakness `1 + w.min(4)` times before shuffling
+/// and deduplicating `(kind, number)` so weak counters resurface without duplicates.
+pub fn build_counter_drill_adaptive(
+    max_level: JlptLevel,
+    seed: u64,
+    count: usize,
+    weakness: &BTreeMap<String, u32>,
+) -> Vec<CounterPrompt> {
+    let mut pool: Vec<CounterEntry> = Vec::new();
+    for &e in COUNTER_ENTRIES {
+        if e.kind.level() > max_level {
+            continue;
+        }
+        let weight = 1 + weakness.get(e.kind.code()).copied().unwrap_or(0).min(4) as usize;
+        for _ in 0..weight {
+            pool.push(e);
+        }
+    }
     if pool.is_empty() || count == 0 {
         return Vec::new();
     }
@@ -331,9 +364,16 @@ pub fn build_counter_drill(max_level: JlptLevel, seed: u64, count: usize) -> Vec
         pool.swap(i, j);
     }
 
-    pool.into_iter()
-        .take(count)
-        .map(|e| CounterPrompt {
+    let mut seen: HashSet<(CounterKind, u32)> = HashSet::new();
+    let mut out = Vec::with_capacity(count);
+    for e in pool {
+        if out.len() >= count {
+            break;
+        }
+        if !seen.insert((e.kind, e.number)) {
+            continue;
+        }
+        out.push(CounterPrompt {
             kind: e.kind,
             level: e.kind.level(),
             stage: e.kind.stage(),
@@ -342,6 +382,12 @@ pub fn build_counter_drill(max_level: JlptLevel, seed: u64, count: usize) -> Vec
             expected_kana: e.kana.to_string(),
             alt_kana: e.alt_kana.map(str::to_string),
             note: e.note.to_string(),
-        })
-        .collect()
+        });
+    }
+    out
+}
+
+/// Deterministically builds an offline counters drill scoped strictly up to `max_level`.
+pub fn build_counter_drill(max_level: JlptLevel, seed: u64, count: usize) -> Vec<CounterPrompt> {
+    build_counter_drill_adaptive(max_level, seed, count, &BTreeMap::new())
 }

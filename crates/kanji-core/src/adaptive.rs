@@ -248,6 +248,31 @@ impl AdaptiveProfile {
         self.sections.get(&Self::key(stage, track))
     }
 
+    /// Returns the stored weakness counter (`0..=10`) for a conjugation, counter,
+    /// transitivity, or keigo mode key.
+    pub fn mode_weakness(&self, key: &str) -> u32 {
+        self.conjugation_weakness.get(key).copied().unwrap_or(0)
+    }
+
+    /// Silent reading-comprehension fluency band calibrated by `stage_time_multiplier`.
+    /// Returns `None` until at least one reading passage has been completed.
+    pub fn reading_speed_tier(&self, stage: CurriculumStage) -> Option<FluencyTier> {
+        if self.reading_samples == 0 || !self.reading_ema_ms_per_char.is_finite() {
+            return None;
+        }
+        let mult = Self::stage_time_multiplier(stage);
+        let pace = self.reading_ema_ms_per_char;
+        Some(if pace <= 200.0 * mult {
+            FluencyTier::Accelerated
+        } else if pace <= 320.0 * mult {
+            FluencyTier::Proficient
+        } else if pace <= 500.0 * mult {
+            FluencyTier::Steady
+        } else {
+            FluencyTier::Novice
+        })
+    }
+
     /// Continuous weakness score in `[0.0, 2.0]` combining accuracy deficit,
     /// tier-calibrated response slowness, and active struggle-streak pressure.
     /// Returns `0.5` neutral default when no attempts exist yet for `(stage, track)`.
