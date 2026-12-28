@@ -1,6 +1,6 @@
-use crate::model::{CurriculumManifest, CurriculumStage, SkillTrack};
-use crate::session::{DailySessionPlan, SessionCard, SessionCardKind, TodayQuota};
-use crate::srs::{CardKey, ProgressSnapshot, ReviewRating};
+use crate::model::{CurriculumManifest, CurriculumStage, ManifestEntry, SkillTrack};
+use crate::session::{DailySessionPlan, RecallAngle, SessionCard, SessionCardKind, TodayQuota};
+use crate::srs::{CardKey, CardProgress, ProgressSnapshot, ReviewRating};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -234,6 +234,40 @@ fn active_unlocked_stage(
     CurriculumStage::N1Kanji
 }
 
+/// Silently selects the active-recall angle for a review card based on repetition count
+/// and inferred stage fluency so learners prove mastery from multiple angles.
+pub fn pick_recall_angle(
+    entry: &ManifestEntry,
+    card: &CardProgress,
+    profile: &AdaptiveProfile,
+) -> RecallAngle {
+    match card.key.track {
+        SkillTrack::Writing => RecallAngle::Standard,
+        SkillTrack::Grammar => {
+            let tier = profile.stage_fluency(entry.stage);
+            if (card.reps >= 1 && card.stability() >= 1.5)
+                || matches!(tier, FluencyTier::Proficient | FluencyTier::Accelerated)
+            {
+                RecallAngle::GrammarProduction
+            } else {
+                RecallAngle::Standard
+            }
+        }
+        SkillTrack::ContextReading => {
+            if card.reps == 0 || entry.primary_meaning.is_empty() || entry.primary_reading.is_empty()
+            {
+                RecallAngle::Standard
+            } else {
+                match card.reps % 3 {
+                    1 => RecallAngle::ReadingToCharacter,
+                    2 => RecallAngle::MeaningToReading,
+                    _ => RecallAngle::Standard,
+                }
+            }
+        }
+    }
+}
+
 /// Builds the silent background session queue:
 /// 1) Due FSRS reviews across unlocked stages (weakest/oldest first).
 /// 2) Extra reinforcement drills drawn from lowest-stability learned items ("practice over practice").
@@ -296,10 +330,16 @@ pub fn build_adaptive_session(
     let review_cap = limit.saturating_sub(new_target.min(limit / 2));
     for (_, _, key, stage) in due_keys.into_iter().take(review_cap) {
         if seen.insert(key) {
+            let angle = manifest
+                .entry_by_id(key.item_id)
+                .zip(snapshot.card(key.item_id, key.track))
+                .map(|(e, c)| pick_recall_angle(e, c, profile))
+                .unwrap_or(RecallAngle::Standard);
             cards.push(SessionCard {
                 item_id: key.item_id,
                 stage,
                 kind: SessionCardKind::Review(key.track),
+                angle,
             });
         }
     }
@@ -315,10 +355,16 @@ pub fn build_adaptive_session(
             break;
         }
         if seen.insert(key) {
+            let angle = manifest
+                .entry_by_id(key.item_id)
+                .zip(snapshot.card(key.item_id, key.track))
+                .map(|(e, c)| pick_recall_angle(e, c, profile))
+                .unwrap_or(RecallAngle::Standard);
             cards.push(SessionCard {
                 item_id: key.item_id,
                 stage,
                 kind: SessionCardKind::Review(key.track),
+                angle,
             });
             reinforced += 1;
         }
@@ -339,6 +385,7 @@ pub fn build_adaptive_session(
                     item_id: entry.id,
                     stage,
                     kind: SessionCardKind::Learn,
+                    angle: RecallAngle::Standard,
                 });
                 queued_new_items += 1;
             }
@@ -418,10 +465,16 @@ pub fn build_intensive_drill(
             break;
         }
         if seen.insert(key) {
+            let angle = manifest
+                .entry_by_id(key.item_id)
+                .zip(snapshot.card(key.item_id, key.track))
+                .map(|(e, c)| pick_recall_angle(e, c, profile))
+                .unwrap_or(RecallAngle::Standard);
             cards.push(SessionCard {
                 item_id: key.item_id,
                 stage,
                 kind: SessionCardKind::Review(key.track),
+                angle,
             });
         }
     }
@@ -432,10 +485,16 @@ pub fn build_intensive_drill(
             break;
         }
         if seen.insert(key) {
+            let angle = manifest
+                .entry_by_id(key.item_id)
+                .zip(snapshot.card(key.item_id, key.track))
+                .map(|(e, c)| pick_recall_angle(e, c, profile))
+                .unwrap_or(RecallAngle::Standard);
             cards.push(SessionCard {
                 item_id: key.item_id,
                 stage,
                 kind: SessionCardKind::Review(key.track),
+                angle,
             });
         }
     }
@@ -455,6 +514,7 @@ pub fn build_intensive_drill(
                         item_id: entry.id,
                         stage,
                         kind: SessionCardKind::Learn,
+                        angle: RecallAngle::Standard,
                     });
                     queued_new_items += 1;
                 }
@@ -471,6 +531,81 @@ pub fn build_intensive_drill(
             queued_reviews,
             new_items_target: profile.new_items_budget(active_stage),
             queued_new_items,
+        },
+        cards,
+    }
+}
+
+/// Tough weak-spot gauntlet: targets highest-lapse / lowest-stability learned items first
+/// and forces harder active-recall angles (reverse recall, peer discrimination, typed grammar).
+pub fn build_weak_spot_gauntlet(
+    manifest: &CurriculumManifest,
+    snapshot: &ProgressSnapshot,
+    profile: &AdaptiveProfile,
+    max_cards: usize,
+) -> DailySessionPlan {
+    let limit = max_cards.max(6);
+    let active_stage = active_unlocked_stage(manifest, snapshot);
+    let mut ranked: Vec<(u32, f32, CardKey, CurriculumStage)> = Vec::new();
+
+    for entry in &manifest.entries {
+        if !snapshot.is_stage_unlocked(manifest, entry.stage) {
+            continue;
+        }
+        let primary = entry.primary_track();
+        let mut tracks = vec![primary];
+        if entry.has_writing_track() {
+            tracks.push(SkillTrack::Writing);
+        }
+        for track in tracks {
+            if let Some(card) = snapshot.card(entry.id, track) {
+                ranked.push((u32::MAX - card.lapses, card.stability(), card.key, entry.stage));
+            }
+        }
+    }
+
+    ranked.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+
+    let mut cards = Vec::new();
+    for (idx, (_, _, key, stage)) in ranked.into_iter().take(limit).enumerate() {
+        let angle = match key.track {
+            SkillTrack::Writing => RecallAngle::Standard,
+            SkillTrack::Grammar => RecallAngle::GrammarProduction,
+            SkillTrack::ContextReading => {
+                if let Some(entry) = manifest.entry_by_id(key.item_id) {
+                    if !entry.primary_meaning.is_empty() && !entry.primary_reading.is_empty() {
+                        if idx % 2 == 0 {
+                            RecallAngle::MeaningToReading
+                        } else {
+                            RecallAngle::ReadingToCharacter
+                        }
+                    } else {
+                        RecallAngle::Standard
+                    }
+                } else {
+                    RecallAngle::Standard
+                }
+            }
+        };
+        cards.push(SessionCard {
+            item_id: key.item_id,
+            stage,
+            kind: SessionCardKind::Review(key.track),
+            angle,
+        });
+    }
+
+    let queued_reviews = cards.len();
+    DailySessionPlan {
+        quota: TodayQuota {
+            total_due_reviews: queued_reviews,
+            queued_reviews,
+            new_items_target: profile.new_items_budget(active_stage),
+            queued_new_items: 0,
         },
         cards,
     }

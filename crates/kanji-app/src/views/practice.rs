@@ -5,8 +5,9 @@ use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::srs::format_interval_days;
 use kanji_core::{
-    evaluate_stroke, reading_matches, romaji_to_hiragana, CardKey, CardProgress, ItemId,
-    ReviewRating, SessionCardKind, SkillTrack, SrsEngine, WritingScaffold,
+    build_peer_distractors, evaluate_stroke, reading_matches, romaji_to_hiragana, CardKey,
+    CardProgress, ItemId, RecallAngle, ReviewRating, SessionCardKind, SkillTrack, SrsEngine,
+    WritingScaffold,
 };
 
 #[component]
@@ -24,9 +25,9 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
     let mut card_sig = use_signal(String::new);
     let mut card_started_at = use_signal(Utc::now);
 
-    let active_pair: Option<(ItemId, SkillTrack, usize, usize)> =
+    let active_pair: Option<(ItemId, SkillTrack, RecallAngle, usize, usize)> =
         if let Some((id, track)) = single_item {
-            Some((id, track, 1, 1))
+            Some((id, track, RecallAngle::Standard, 1, 1))
         } else {
             let idx = *state.session_index.read();
             let sess = state.active_session.read().clone();
@@ -41,7 +42,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                             return rsx! {};
                         }
                         SessionCardKind::Review(track) => {
-                            Some((card.item_id, track, idx + 1, s.cards.len()))
+                            Some((card.item_id, track, card.angle, idx + 1, s.cards.len()))
                         }
                     }
                 } else {
@@ -52,7 +53,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
             }
         };
 
-    let Some((item_id, track, cur_num, total_num)) = active_pair else {
+    let Some((item_id, track, angle, cur_num, total_num)) = active_pair else {
         return rsx! {
             section { class: "section stack-md", style: "padding-top: 64px; text-align: center;",
                 div { class: "jp", lang: "ja", style: "font-size: 2.6rem; color: var(--ink);", "完" }
@@ -82,7 +83,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
         state.ensure_pack_async(entry.stage.level());
     }
 
-    let sig = format!("{}:{}", item_id.raw(), track.code());
+    let sig = format!("{}:{}:{angle:?}", item_id.raw(), track.code());
     if *card_sig.read() != sig {
         card_sig.set(sig.clone());
         completed_strokes.set(0);
@@ -91,7 +92,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
         reading_input.set(String::new());
         revealed.set(false);
         check_status.set(None);
-        grammar_type_mode.set(false);
+        grammar_type_mode.set(angle == RecallAngle::GrammarProduction);
         picked_choice.set(None);
         card_started_at.set(Utc::now());
     }
@@ -339,7 +340,18 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                     rsx! {
                         div { class: "stack-md",
                             div { class: "prompt-center",
-                                span { class: "scaffold-pill", "Grammar cloze" }
+                                span {
+                                    class: if angle == RecallAngle::GrammarProduction {
+                                        "scaffold-pill strict"
+                                    } else {
+                                        "scaffold-pill"
+                                    },
+                                    if angle == RecallAngle::GrammarProduction {
+                                        "Grammar production"
+                                    } else {
+                                        "Grammar cloze"
+                                    }
+                                }
                                 if let Some(sent) = &sentence {
                                     p { class: "body-sm muted", style: "margin: 6px 0 0;",
                                         "{sent.en_text}"
@@ -443,6 +455,180 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                     }
                                     if let Some(note) = &item.confusable_notes {
                                         div { class: "caption muted", "{note}" }
+                                    }
+                                }
+                                RatingButtons {
+                                    intervals,
+                                    suggested: Some(suggested),
+                                    on_rate: move |r| {
+                                        let m = u32::from(matches!(*check_status.read(), Some(false)));
+                                        advance(r, m);
+                                    },
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if angle == RecallAngle::MeaningToReading {
+                // Reverse active recall: English meaning -> Japanese reading (romaji or kana)
+                {
+                    let expected_reading = item.primary_reading();
+                    let preview_kana = romaji_to_hiragana(&reading_input.read());
+                    let exp_for_submit = expected_reading.clone();
+                    let is_rev = *revealed.read();
+                    let example = item.sentences.first().cloned();
+                    let suggested = match *check_status.read() {
+                        Some(true) => ReviewRating::Good,
+                        Some(false) => ReviewRating::Again,
+                        None => ReviewRating::Good,
+                    };
+
+                    rsx! {
+                        div { class: "stack-md",
+                            div { class: "prompt-center",
+                                span { class: "scaffold-pill strict", "English to Japanese" }
+                                h1 { class: "prompt-title", style: "margin-top: 8px;", "{item.primary_meaning()}" }
+                                p { class: "caption quiet", style: "margin: 0;",
+                                    "Type the Japanese reading in romaji or kana."
+                                }
+                            }
+
+                            if !is_rev {
+                                form {
+                                    class: "stack-sm",
+                                    onsubmit: move |e| {
+                                        e.prevent_default();
+                                        let ok = reading_matches(&reading_input.read(), &exp_for_submit);
+                                        check_status.set(Some(ok));
+                                        revealed.set(true);
+                                    },
+                                    input {
+                                        class: "input jp",
+                                        placeholder: "Romaji or kana",
+                                        value: "{reading_input}",
+                                        oninput: move |e| reading_input.set(e.value()),
+                                    }
+                                    if !reading_input.read().is_empty() {
+                                        div { class: "caption muted jp", lang: "ja", "{preview_kana}" }
+                                    }
+                                    button { r#type: "submit", class: "btn btn-primary btn-block", "Check" }
+                                    button {
+                                        r#type: "button",
+                                        class: "btn-text",
+                                        style: "align-self: center;",
+                                        onclick: move |_| revealed.set(true),
+                                        "Reveal answer"
+                                    }
+                                }
+                            } else {
+                                if let Some(ok) = *check_status.read() {
+                                    div {
+                                        class: if ok { "notice ok" } else { "notice error" },
+                                        if ok {
+                                            "Correct: {item.literal} ({expected_reading})"
+                                        } else {
+                                            "You entered {preview_kana}. Expected {expected_reading} ({item.literal})."
+                                        }
+                                    }
+                                }
+                                div { class: "stack-xs",
+                                    div { class: "row-line",
+                                        strong { class: "jp", lang: "ja", style: "font-size: 1.6rem;", "{item.literal}" }
+                                        span { class: "jp muted", lang: "ja", "{expected_reading}" }
+                                    }
+                                    if let Some(sent) = example {
+                                        div { class: "caption muted jp", lang: "ja", "{sent.jp_text}" }
+                                        div { class: "caption quiet", "{sent.en_text}" }
+                                    }
+                                }
+                                RatingButtons {
+                                    intervals,
+                                    suggested: Some(suggested),
+                                    on_rate: move |r| {
+                                        let m = u32::from(matches!(*check_status.read(), Some(false)));
+                                        advance(r, m);
+                                    },
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if angle == RecallAngle::ReadingToCharacter {
+                // Discrimination drill: reading + English cue -> pick matching character/word among peers
+                {
+                    let is_rev = *revealed.read();
+                    let chosen_opt = picked_choice.read().clone();
+                    let expected_lit = item.literal.clone();
+                    let mut choices: Vec<String> = vec![expected_lit.clone()];
+                    if let Some(manifest) = state.manifest.read().as_ref() {
+                        if let Some(entry) = manifest.entry_by_id(item.id) {
+                            for d in build_peer_distractors(manifest, entry, 3) {
+                                if d != expected_lit && !choices.contains(&d) {
+                                    choices.push(d);
+                                }
+                            }
+                        }
+                    }
+                    if choices.len() > 1 {
+                        let rot = (item.id.raw() as usize + card_prog.reps as usize) % choices.len();
+                        choices.rotate_left(rot);
+                    }
+                    let suggested = match *check_status.read() {
+                        Some(true) => ReviewRating::Good,
+                        Some(false) => ReviewRating::Again,
+                        None => ReviewRating::Good,
+                    };
+
+                    rsx! {
+                        div { class: "stack-md",
+                            div { class: "prompt-center",
+                                span { class: "scaffold-pill", "Choose the match" }
+                                h1 { class: "prompt-title jp", lang: "ja", style: "margin-top: 8px;", "{item.primary_reading()}" }
+                                p { class: "body-sm muted", style: "margin: 0;", "{item.primary_meaning()}" }
+                            }
+
+                            if !is_rev {
+                                div { class: "grammar-choices",
+                                    for opt in choices.iter() {
+                                        {
+                                            let opt_click = opt.clone();
+                                            let exp_click = expected_lit.clone();
+                                            rsx! {
+                                                button {
+                                                    key: "{opt}",
+                                                    r#type: "button",
+                                                    class: "grammar-choice-btn jp",
+                                                    lang: "ja",
+                                                    style: "font-size: 1.55rem; min-height: 64px;",
+                                                    onclick: move |_| {
+                                                        let ok = opt_click == exp_click;
+                                                        picked_choice.set(Some(opt_click.clone()));
+                                                        check_status.set(Some(ok));
+                                                        revealed.set(true);
+                                                    },
+                                                    "{opt}"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                if let Some(ok) = *check_status.read() {
+                                    div {
+                                        class: if ok { "notice ok" } else { "notice error" },
+                                        if ok {
+                                            "Correct: {expected_lit}"
+                                        } else if let Some(picked) = &chosen_opt {
+                                            "Selected {picked}. Expected {expected_lit}."
+                                        } else {
+                                            "Expected {expected_lit}."
+                                        }
+                                    }
+                                }
+                                if let Some(sent) = item.sentences.first() {
+                                    div { class: "stack-xs",
+                                        div { class: "sentence-block jp", lang: "ja", "{sent.jp_text}" }
+                                        div { class: "body-sm muted", style: "text-align: center;", "{sent.en_text}" }
                                     }
                                 }
                                 RatingButtons {

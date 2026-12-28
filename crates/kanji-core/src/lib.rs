@@ -14,8 +14,8 @@ pub mod storage;
 pub mod stroke;
 
 pub use adaptive::{
-    build_adaptive_session, build_intensive_drill, AdaptiveProfile, FluencyTier,
-    SectionTimingStats,
+    build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet, pick_recall_angle,
+    AdaptiveProfile, FluencyTier, SectionTimingStats,
 };
 pub use backup::{BackupError, BackupSnapshot};
 pub use exam::{
@@ -38,7 +38,8 @@ pub use romaji::{
     romaji_to_katakana,
 };
 pub use session::{
-    build_today_session, DailySessionPlan, SessionCard, SessionCardKind, TodayQuota,
+    build_peer_distractors, build_today_session, DailySessionPlan, RecallAngle, SessionCard,
+    SessionCardKind, TodayQuota,
 };
 pub use srs::{
     item_readiness, summarize_level, summarize_stage, CardKey, CardProgress, FsrsMemory,

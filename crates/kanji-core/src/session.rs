@@ -1,8 +1,22 @@
-use crate::model::{CurriculumManifest, CurriculumStage, ItemId, SkillTrack};
+use crate::model::{CurriculumManifest, CurriculumStage, ItemId, ManifestEntry, SkillTrack};
 use crate::planner::PlanProjection;
 use crate::srs::{CardKey, ProgressSnapshot};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+/// Active-recall presentation angle selected silently for a review card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RecallAngle {
+    /// Default track drill (KanjiVG writing canvas, sentence reading, or grammar choices).
+    #[default]
+    Standard,
+    /// Reverse recall: English meaning prompt -> type Japanese reading (romaji/kana).
+    MeaningToReading,
+    /// Discrimination: reading + English cue -> choose exact character/word among same-stage peers.
+    ReadingToCharacter,
+    /// Active grammar production: typed cloze answer required upfront (no choices shown first).
+    GrammarProduction,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SessionCardKind {
@@ -17,6 +31,8 @@ pub struct SessionCard {
     pub item_id: ItemId,
     pub stage: CurriculumStage,
     pub kind: SessionCardKind,
+    #[serde(default)]
+    pub angle: RecallAngle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +86,7 @@ pub fn build_today_session(
             item_id: key.item_id,
             stage,
             kind: SessionCardKind::Review(key.track),
+            angle: RecallAngle::Standard,
         })
         .collect();
     let queued_reviews = cards.len();
@@ -94,6 +111,7 @@ pub fn build_today_session(
                         item_id: entry.id,
                         stage,
                         kind: SessionCardKind::Learn,
+                        angle: RecallAngle::Standard,
                     });
                     queued_new_items += 1;
                 }
@@ -113,4 +131,47 @@ pub fn build_today_session(
         },
         cards,
     }
+}
+
+/// Deterministically selects `count` distinct same-stage, same-kind distractor literals
+/// (preferring similar stroke counts for kanji) for discrimination drills.
+pub fn build_peer_distractors(
+    manifest: &CurriculumManifest,
+    target: &ManifestEntry,
+    count: usize,
+) -> Vec<String> {
+    let mut peers: Vec<&ManifestEntry> = manifest
+        .entries_in_stage(target.stage)
+        .into_iter()
+        .filter(|e| e.id != target.id && e.kind == target.kind && e.literal != target.literal)
+        .collect();
+
+    if peers.len() < count {
+        for e in &manifest.entries {
+            if e.id != target.id
+                && e.kind == target.kind
+                && e.literal != target.literal
+                && !peers.iter().any(|p| p.id == e.id)
+            {
+                peers.push(e);
+            }
+        }
+    }
+
+    peers.sort_by_key(|p| {
+        let stroke_diff = p.stroke_count.abs_diff(target.stroke_count);
+        let hash = (p.id.raw().wrapping_mul(2_654_435_761)) ^ target.id.raw().wrapping_mul(40_503);
+        (stroke_diff, hash)
+    });
+
+    let mut out = Vec::with_capacity(count);
+    for p in peers {
+        if out.len() >= count {
+            break;
+        }
+        if !out.contains(&p.literal) {
+            out.push(p.literal.clone());
+        }
+    }
+    out
 }

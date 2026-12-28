@@ -3,8 +3,8 @@ use crate::state::{AppRoute, AppState};
 use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
-    build_adaptive_session, build_intensive_drill, summarize_level, DailySessionPlan, JlptLevel,
-    SessionCardKind, GATE_THRESHOLD,
+    build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet, summarize_level,
+    DailySessionPlan, JlptLevel, SessionCardKind, GATE_THRESHOLD,
 };
 
 fn launch_session(mut state: AppState, session: DailySessionPlan, fallback_level: JlptLevel) {
@@ -45,6 +45,7 @@ pub fn DashboardView(state: AppState) -> Element {
     let now = Utc::now();
     let session_plan = build_adaptive_session(&manifest, &snapshot, &adaptive, now, 40);
     let intensive_plan = build_intensive_drill(&manifest, &snapshot, &adaptive, now, 30);
+    let gauntlet_plan = build_weak_spot_gauntlet(&manifest, &snapshot, &adaptive, 24);
 
     // Always progress strictly from N5 upward; never allow skipping stages.
     let active_level = JlptLevel::ALL
@@ -87,6 +88,7 @@ pub fn DashboardView(state: AppState) -> Element {
     let session_count = session_plan.cards.len();
     let has_session = session_count > 0;
     let has_intensive = !intensive_plan.cards.is_empty();
+    let has_gauntlet = gauntlet_plan.cards.len() >= 4;
     let due_count = session_plan.quota.total_due_reviews;
     let retained_total: usize = JlptLevel::ALL
         .into_iter()
@@ -144,7 +146,26 @@ pub fn DashboardView(state: AppState) -> Element {
                             "Study now ({session_count})"
                         }
                     }
-                    if has_intensive {
+                    if has_intensive && has_gauntlet {
+                        div { class: "two-btn-row",
+                            button {
+                                r#type: "button",
+                                class: "btn",
+                                onclick: move |_| {
+                                    launch_session(state, intensive_plan.clone(), active_level);
+                                },
+                                "Extra practice"
+                            }
+                            button {
+                                r#type: "button",
+                                class: "btn",
+                                onclick: move |_| {
+                                    launch_session(state, gauntlet_plan.clone(), active_level);
+                                },
+                                "Weak spots"
+                            }
+                        }
+                    } else if has_intensive {
                         button {
                             r#type: "button",
                             class: if has_session { "btn btn-block" } else { "btn btn-primary btn-block" },

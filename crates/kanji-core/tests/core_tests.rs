@@ -469,6 +469,52 @@ fn adaptive_timing_engine_and_no_skip_gating() {
         .cards
         .iter()
         .all(|c| c.stage == CurriculumStage::N5Hiragana));
+
+    // Multi-angle recall: peer distractors, angle progression, grammar production, weak-spot gauntlet.
+    use kanji_core::{build_peer_distractors, build_weak_spot_gauntlet, pick_recall_angle, RecallAngle};
+    let hira_entries = manifest.entries_in_stage(CurriculumStage::N5Hiragana);
+    let target = hira_entries[0];
+    let peers = build_peer_distractors(&manifest, target, 3);
+    assert_eq!(peers.len(), 3);
+    assert!(peers.iter().all(|p| p != &target.literal));
+
+    let mk_card = |id, track, reps, lapses, stability| CardProgress {
+        key: CardKey::new(id, track),
+        learned_at: now,
+        fsrs_state: Some(FsrsMemory {
+            stability,
+            difficulty: 5.0,
+        }),
+        due_at: now + Duration::days(3),
+        reps,
+        lapses,
+        last_reviewed_at: Some(now),
+    };
+    assert_eq!(pick_recall_angle(target, &mk_card(target.id, SkillTrack::ContextReading, 0, 0, 1.0), &fast), RecallAngle::Standard);
+    assert_eq!(pick_recall_angle(target, &mk_card(target.id, SkillTrack::ContextReading, 1, 0, 2.0), &fast), RecallAngle::ReadingToCharacter);
+    assert_eq!(pick_recall_angle(target, &mk_card(target.id, SkillTrack::ContextReading, 2, 0, 3.0), &fast), RecallAngle::MeaningToReading);
+
+    let g_entry = manifest.entries.iter().find(|e| e.kind == ItemKind::Grammar).unwrap();
+    assert_eq!(
+        pick_recall_angle(g_entry, &mk_card(g_entry.id, SkillTrack::Grammar, 2, 0, 3.0), &slow),
+        RecallAngle::GrammarProduction
+    );
+
+    let mut snap_g = ProgressSnapshot::default();
+    let weak_id = hira_entries[1].id;
+    let strong_id = hira_entries[2].id;
+    snap_g.cards.insert(
+        CardKey::new(weak_id, SkillTrack::ContextReading),
+        mk_card(weak_id, SkillTrack::ContextReading, 3, 4, 1.2),
+    );
+    snap_g.cards.insert(
+        CardKey::new(strong_id, SkillTrack::ContextReading),
+        mk_card(strong_id, SkillTrack::ContextReading, 5, 0, 18.0),
+    );
+    let gauntlet = build_weak_spot_gauntlet(&manifest, &snap_g, &slow, 10);
+    assert_eq!(gauntlet.cards.len(), 2);
+    assert_eq!(gauntlet.cards[0].item_id, weak_id);
+    assert_eq!(gauntlet.cards[0].angle, RecallAngle::MeaningToReading);
 }
 
 #[cfg(feature = "sqlite")]
