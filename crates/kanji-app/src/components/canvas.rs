@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use kanji_core::{StrokeData, ThemeMode, WritingScaffold};
+use kanji_core::{StrokeData, WritingScaffold};
 use serde::{Deserialize, Serialize};
 
 /// Pure JS 120Hz canvas controller booted once via `document::eval`.
@@ -17,32 +17,22 @@ pub const CANVAS_CONTROLLER_JS: &str = r##"
     guideStrokes: [],
     scaffold: "trace",
     expectedIdx: 0,
-    dark: false,
     rejectStroke: null,
     rejectUntil: 0,
     animRaf: null,
+    resizeObserver: null,
     abort: new AbortController(),
     running: true
   };
 
   function colors() {
-    if (state.dark) {
-      return {
-        bg: "#161C24",
-        grid: "rgba(154, 167, 184, 0.20)",
-        trace: "rgba(232, 237, 243, 0.22)",
-        ink: "#E8EDF3",
-        accent: "#E05B4F",
-        hint: "rgba(224, 91, 79, 0.94)"
-      };
-    }
     return {
-      bg: "#FFFFFF",
-      grid: "rgba(81, 95, 112, 0.19)",
-      trace: "rgba(18, 24, 33, 0.18)",
-      ink: "#121821",
-      accent: "#B83227",
-      hint: "rgba(184, 50, 39, 0.94)"
+      bg: "#141414",
+      grid: "rgba(255, 255, 255, 0.14)",
+      trace: "rgba(255, 255, 255, 0.20)",
+      ink: "#EDEDED",
+      accent: "#C94A3F",
+      hint: "rgba(201, 74, 63, 0.92)"
     };
   }
 
@@ -323,6 +313,14 @@ pub const CANVAS_CONTROLLER_JS: &str = r##"
     c.addEventListener("touchstart", blockTouch, { passive: false, signal: sig });
     c.addEventListener("touchmove", blockTouch, { passive: false, signal: sig });
     window.addEventListener("resize", resize, { signal: sig });
+    if (state.resizeObserver) {
+      try { state.resizeObserver.disconnect(); } catch (_) {}
+      state.resizeObserver = null;
+    }
+    if (typeof ResizeObserver === "function") {
+      state.resizeObserver = new ResizeObserver(() => resize());
+      state.resizeObserver.observe(c);
+    }
     resize();
     return true;
   }
@@ -339,7 +337,6 @@ pub const CANVAS_CONTROLLER_JS: &str = r##"
         state.completedStrokes = state.guideStrokes.slice(0, cmd.completed_count || 0);
         state.expectedIdx = cmd.completed_count || 0;
         state.scaffold = cmd.scaffold || "trace";
-        state.dark = !!cmd.dark;
         state.currentPoints = [];
         state.rejectStroke = null;
         render();
@@ -356,10 +353,6 @@ pub const CANVAS_CONTROLLER_JS: &str = r##"
         render();
         setTimeout(() => { if (state.running) render(); }, 560);
         break;
-      case "set_theme":
-        state.dark = !!cmd.dark;
-        render();
-        break;
       case "animate_all": {
         const idxs = [];
         for (let i = 0; i < state.guideStrokes.length; i++) idxs.push(i);
@@ -374,6 +367,10 @@ pub const CANVAS_CONTROLLER_JS: &str = r##"
       case "destroy":
         state.running = false;
         stopAnim();
+        if (state.resizeObserver) {
+          try { state.resizeObserver.disconnect(); } catch (_) {}
+          state.resizeObserver = null;
+        }
         state.abort.abort();
         break;
     }
@@ -409,14 +406,11 @@ enum RustToJs {
         strokes: Vec<Vec<[[f32; 2]; 4]>>,
         completed_count: usize,
         scaffold: String,
-        dark: bool,
     },
     #[serde(rename = "accept")]
     Accept { completed_count: usize },
     #[serde(rename = "reject")]
     Reject { points: Vec<[f32; 2]> },
-    #[serde(rename = "set_theme")]
-    SetTheme { dark: bool },
     #[serde(rename = "animate_all")]
     AnimateAll,
     #[serde(rename = "animate_stroke")]
@@ -456,7 +450,6 @@ pub struct KanjiCanvasProps {
     pub strokes: Vec<StrokeData>,
     pub completed_count: usize,
     pub scaffold: WritingScaffold,
-    pub theme: ThemeMode,
     /// Increment to trigger a full KanjiVG stroke animation.
     #[props(default = 0)]
     pub animate_all_nonce: u32,
@@ -477,7 +470,6 @@ pub fn KanjiCanvas(props: KanjiCanvasProps) -> Element {
     let mut last_anim_all = use_signal(|| 0u32);
     let mut last_anim_one = use_signal(|| 0u32);
     let mut last_reject = use_signal(|| 0u32);
-    let mut last_theme = use_signal(|| props.theme);
 
     let canvas_id_boot = props.canvas_id.clone();
     let on_stroke = props.on_stroke;
@@ -505,13 +497,12 @@ pub fn KanjiCanvas(props: KanjiCanvasProps) -> Element {
     let strokes_sync = props.strokes.clone();
     let completed_sync = props.completed_count;
     let scaffold_sync = props.scaffold;
-    let theme_sync = props.theme;
     let anim_all_sync = props.animate_all_nonce;
     let anim_one_sync = props.animate_stroke_req;
     let reject_sync = props.reject_req.clone();
 
     use_effect(use_reactive!(
-        |(current_key, strokes_sync, completed_sync, scaffold_sync, theme_sync)| {
+        |(current_key, strokes_sync, completed_sync, scaffold_sync)| {
             let Some(eval) = eval_handle.read().as_ref().cloned() else {
                 return;
             };
@@ -520,24 +511,14 @@ pub fn KanjiCanvas(props: KanjiCanvasProps) -> Element {
                     strokes: strokes_to_js(&strokes_sync),
                     completed_count: completed_sync,
                     scaffold: scaffold_str(scaffold_sync).to_string(),
-                    dark: theme_sync == ThemeMode::SumiDark,
                 });
                 last_glyph.set(current_key);
                 last_completed.set(completed_sync);
-                last_theme.set(theme_sync);
-            } else {
-                if *last_completed.read() != completed_sync {
-                    let _ = eval.send(RustToJs::Accept {
-                        completed_count: completed_sync,
-                    });
-                    last_completed.set(completed_sync);
-                }
-                if *last_theme.read() != theme_sync {
-                    let _ = eval.send(RustToJs::SetTheme {
-                        dark: theme_sync == ThemeMode::SumiDark,
-                    });
-                    last_theme.set(theme_sync);
-                }
+            } else if *last_completed.read() != completed_sync {
+                let _ = eval.send(RustToJs::Accept {
+                    completed_count: completed_sync,
+                });
+                last_completed.set(completed_sync);
             }
         }
     ));

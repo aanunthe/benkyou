@@ -1,6 +1,6 @@
 /* Benkyou Offline Service Worker — caches app shell, WASM, subsetted font, and all 6 data packs
    so iOS Safari Add-to-Home-Screen PWA runs 100% offline with zero network dependency. */
-const CACHE_NAME = "benkyou-offline-v1";
+const CACHE_NAME = "benkyou-offline-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

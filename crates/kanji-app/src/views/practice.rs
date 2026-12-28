@@ -20,6 +20,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
     let mut revealed = use_signal(|| false);
     let mut check_status = use_signal(|| Option::<bool>::None);
     let mut card_sig = use_signal(String::new);
+    let mut card_started_at = use_signal(Utc::now);
 
     let active_pair: Option<(ItemId, SkillTrack, usize, usize)> =
         if let Some((id, track)) = single_item {
@@ -52,7 +53,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
     let Some((item_id, track, cur_num, total_num)) = active_pair else {
         return rsx! {
             section { class: "section stack-md", style: "padding-top: 64px; text-align: center;",
-                div { class: "jp", lang: "ja", style: "font-size: 2.6rem; color: var(--indigo);", "完" }
+                div { class: "jp", lang: "ja", style: "font-size: 2.6rem; color: var(--ink);", "完" }
                 h1 { class: "page-title", "Session complete" }
                 p { class: "body-sm muted", style: "margin: 0;",
                     "All queued cards have been updated in your review schedule."
@@ -88,6 +89,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
         reading_input.set(String::new());
         revealed.set(false);
         check_status.set(None);
+        card_started_at.set(Utc::now());
     }
 
     let Some(item) = state.item_by_id(item_id) else {
@@ -99,13 +101,9 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
     };
 
     let now = Utc::now();
-    let retention = state
-        .plan
-        .read()
-        .as_ref()
-        .map(|p| p.desired_retention)
-        .unwrap_or(0.90);
     let key = CardKey::new(item.id, track);
+    let item_stage = item.stage;
+    let item_strokes_count = item.stroke_count;
     let card_prog = state
         .snapshot
         .read()
@@ -113,11 +111,22 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
         .get(&key)
         .cloned()
         .unwrap_or_else(|| CardProgress::newly_learned(key, now));
-    let intervals = SrsEngine::new(retention).preview_intervals(&card_prog, now);
+    let intervals = SrsEngine::default().preview_intervals(&card_prog, now);
     let progress_pct = (cur_num as f32 / total_num.max(1) as f32) * 100.0;
 
     let mut advance = move |rating: ReviewRating, mistake_count: u32| {
-        state.submit_review(item_id, track, rating, mistake_count);
+        let elapsed_ms = (Utc::now() - *card_started_at.read())
+            .num_milliseconds()
+            .clamp(0, 120_000) as u32;
+        state.submit_review_timed(
+            item_id,
+            item_stage,
+            track,
+            item_strokes_count,
+            rating,
+            mistake_count,
+            elapsed_ms,
+        );
         if single_item.is_some() {
             state.route.set(AppRoute::Dashboard);
         } else {
@@ -181,83 +190,108 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                     };
 
                     rsx! {
-                        div { class: "prompt-center",
-                            h1 { class: "prompt-title", "{item.primary_meaning()}" }
-                            if !readings_line.is_empty() {
-                                div { class: "jp muted", lang: "ja", "{readings_line}" }
-                            }
-                            div { class: "caption quiet", "{scaffold.label()}" }
-                        }
-
-                        div { class: "canvas-stage",
-                            KanjiCanvas {
-                                canvas_id: "practice-canvas".to_string(),
-                                glyph_key,
-                                strokes: item.strokes.clone(),
-                                completed_count: done_count,
-                                scaffold,
-                                theme: *state.theme.read(),
-                                animate_stroke_req: *anim_one_req.read(),
-                                reject_req: reject_req.read().clone(),
-                                on_stroke: move |pts: Vec<[f32; 2]>| {
-                                    let expected = *completed_strokes.read();
-                                    if expected >= strokes_clone.len() {
-                                        return;
-                                    }
-                                    let eval = evaluate_stroke(&pts, &strokes_clone, expected, scaffold);
-                                    if eval.accepted {
-                                        let next = expected + 1;
-                                        completed_strokes.set(next);
-                                        if next >= strokes_clone.len() {
-                                            feedback.set((String::new(), false));
-                                        } else {
-                                            feedback.set((format!("Stroke {} accepted.", expected + 1), false));
-                                        }
+                        div { class: "focus-split",
+                            div { class: "area-prompt prompt-center",
+                                h1 { class: "prompt-title", "{item.primary_meaning()}" }
+                                if !readings_line.is_empty() {
+                                    div { class: "jp muted", lang: "ja", "{readings_line}" }
+                                }
+                                span {
+                                    class: if scaffold == WritingScaffold::BlankRecall {
+                                        "scaffold-pill strict"
                                     } else {
-                                        let m = *mistakes.read() + 1;
-                                        mistakes.set(m);
-                                        let msg = eval
-                                            .error
-                                            .map(|e| e.message())
-                                            .unwrap_or_else(|| "Off path. Try again.".into());
-                                        feedback.set((msg, true));
-                                        let n = reject_req.read().0 + 1;
-                                        reject_req.set((n, pts));
-                                        if m >= 2 {
-                                            let a = anim_one_req.read().0 + 1;
-                                            anim_one_req.set((a, expected));
+                                        "scaffold-pill"
+                                    },
+                                    "{scaffold.label()}"
+                                }
+                            }
+
+                            div { class: "area-canvas canvas-stage",
+                                KanjiCanvas {
+                                    canvas_id: "practice-canvas".to_string(),
+                                    glyph_key,
+                                    strokes: item.strokes.clone(),
+                                    completed_count: done_count,
+                                    scaffold,
+                                    animate_stroke_req: *anim_one_req.read(),
+                                    reject_req: reject_req.read().clone(),
+                                    on_stroke: move |pts: Vec<[f32; 2]>| {
+                                        let expected = *completed_strokes.read();
+                                        if expected >= strokes_clone.len() {
+                                            return;
+                                        }
+                                        let eval = evaluate_stroke(&pts, &strokes_clone, expected, scaffold);
+                                        if eval.accepted {
+                                            let next = expected + 1;
+                                            completed_strokes.set(next);
+                                            if next >= strokes_clone.len() {
+                                                feedback.set((String::new(), false));
+                                            } else {
+                                                feedback.set((format!("Stroke {} accepted.", expected + 1), false));
+                                            }
+                                        } else {
+                                            let m = *mistakes.read() + 1;
+                                            mistakes.set(m);
+                                            let msg = eval
+                                                .error
+                                                .map(|e| e.message())
+                                                .unwrap_or_else(|| "Off path. Try again.".into());
+                                            feedback.set((msg, true));
+                                            let n = reject_req.read().0 + 1;
+                                            reject_req.set((n, pts));
+                                            if scaffold != WritingScaffold::BlankRecall && m >= 2 {
+                                                let a = anim_one_req.read().0 + 1;
+                                                anim_one_req.set((a, expected));
+                                            }
+                                        }
+                                    },
+                                }
+                                div { class: "stroke-pips", "aria-hidden": "true",
+                                    for i in 0..total_strokes {
+                                        span {
+                                            key: "{i}",
+                                            class: if i < done_count { "stroke-pip done" } else { "stroke-pip" },
                                         }
                                     }
-                                },
+                                }
                             }
 
-                            div { class: "canvas-meta tabular",
-                                span { "Stroke {done_count.min(total_strokes)} of {total_strokes}" }
-                                if miss_count > 0 {
-                                    span { style: "color: var(--shu);",
-                                        "{miss_count} miss"
+                            div { class: "area-controls stack-sm",
+                                div { class: "canvas-meta tabular",
+                                    span { "Stroke {done_count.min(total_strokes)} of {total_strokes}" }
+                                    if miss_count > 0 {
+                                        span { style: "color: var(--err);",
+                                            "{miss_count} miss"
+                                        }
                                     }
                                 }
-                            }
 
-                            if !feedback.read().0.is_empty() {
-                                div {
-                                    class: if feedback.read().1 { "stroke-feedback error" } else { "stroke-feedback ok" },
-                                    "{feedback.read().0}"
+                                if !feedback.read().0.is_empty() {
+                                    div {
+                                        class: if feedback.read().1 { "stroke-feedback error" } else { "stroke-feedback ok" },
+                                        "{feedback.read().0}"
+                                    }
                                 }
-                            }
-                        }
 
-                        if done {
-                            section { class: "section stack-sm",
-                                div { class: "row-line",
-                                    span { class: "jp", lang: "ja", style: "font-size: 1.5rem; font-weight: 500;", "{item.literal}" }
-                                    span { class: "caption quiet", "Suggested: {suggested.label()}" }
-                                }
-                                RatingButtons {
-                                    intervals,
-                                    suggested: Some(suggested),
-                                    on_rate: move |r| advance(r, *mistakes.read()),
+                                if done {
+                                    section { class: "section stack-sm",
+                                        div { class: "row-line",
+                                            span { class: "jp", lang: "ja", style: "font-size: 1.5rem; font-weight: 500;", "{item.literal}" }
+                                            span { class: "caption quiet", "Suggested: {suggested.label()}" }
+                                        }
+                                        p { class: "caption quiet", style: "margin: 0;",
+                                            if scaffold == WritingScaffold::BlankRecall {
+                                                "Good or Easy keeps no assistance; Again brings back guided trace."
+                                            } else {
+                                                "Good or Easy keeps zero hints on future reviews."
+                                            }
+                                        }
+                                        RatingButtons {
+                                            intervals,
+                                            suggested: Some(suggested),
+                                            on_rate: move |r| advance(r, *mistakes.read()),
+                                        }
+                                    }
                                 }
                             }
                         }

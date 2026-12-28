@@ -1,3 +1,4 @@
+use crate::adaptive::AdaptiveProfile;
 use crate::backup::BackupSnapshot;
 use crate::exam::ExamAttemptRecord;
 use crate::model::{CurriculumStage, ItemId, SkillTrack, ThemeMode};
@@ -66,7 +67,8 @@ impl SqliteUserStore {
                     reviewed_at TEXT NOT NULL,
                     elapsed_days REAL NOT NULL,
                     scheduled_days REAL NOT NULL,
-                    mistakes INTEGER NOT NULL
+                    mistakes INTEGER NOT NULL,
+                    duration_ms INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS exam_attempts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,7 +85,12 @@ impl SqliteUserStore {
                 );
                 ",
             )
-            .map_err(|e| StorageError::Backend(e.to_string()))
+            .map_err(|e| StorageError::Backend(e.to_string()))?;
+        let _ = self.conn.execute(
+            "ALTER TABLE review_logs ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        Ok(())
     }
 
     fn get_kv(&self, key: &str) -> Result<Option<String>, StorageError> {
@@ -128,7 +135,7 @@ impl UserStore for SqliteUserStore {
 
     fn load_theme(&self) -> Result<ThemeMode, StorageError> {
         let Some(raw) = self.get_kv("theme_mode")? else {
-            return Ok(ThemeMode::WashiLight);
+            return Ok(ThemeMode::SumiDark);
         };
         Ok(if raw == "dark" {
             ThemeMode::SumiDark
@@ -139,6 +146,18 @@ impl UserStore for SqliteUserStore {
 
     fn save_theme(&mut self, theme: ThemeMode) -> Result<(), StorageError> {
         self.set_kv("theme_mode", theme.attr())
+    }
+
+    fn load_adaptive_profile(&self) -> Result<AdaptiveProfile, StorageError> {
+        let Some(raw) = self.get_kv("adaptive_profile")? else {
+            return Ok(AdaptiveProfile::default());
+        };
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    fn save_adaptive_profile(&mut self, profile: &AdaptiveProfile) -> Result<(), StorageError> {
+        let raw = serde_json::to_string(profile)?;
+        self.set_kv("adaptive_profile", &raw)
     }
 
     fn load_snapshot(&self) -> Result<ProgressSnapshot, StorageError> {
@@ -292,8 +311,8 @@ impl UserStore for SqliteUserStore {
     fn append_review_log(&mut self, entry: &ReviewLogEntry) -> Result<(), StorageError> {
         self.conn
             .execute(
-                "INSERT INTO review_logs (item_id, track, rating, reviewed_at, elapsed_days, scheduled_days, mistakes)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO review_logs (item_id, track, rating, reviewed_at, elapsed_days, scheduled_days, mistakes, duration_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     entry.key.item_id.raw(),
                     entry.key.track.code(),
@@ -302,6 +321,7 @@ impl UserStore for SqliteUserStore {
                     entry.elapsed_days as f64,
                     entry.scheduled_days as f64,
                     entry.mistakes,
+                    entry.duration_ms,
                 ],
             )
             .map_err(|e| StorageError::Backend(e.to_string()))?;
@@ -312,7 +332,7 @@ impl UserStore for SqliteUserStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT item_id, track, rating, reviewed_at, elapsed_days, scheduled_days, mistakes
+                "SELECT item_id, track, rating, reviewed_at, elapsed_days, scheduled_days, mistakes, duration_ms
                  FROM review_logs ORDER BY id DESC LIMIT ?1",
             )
             .map_err(|e| StorageError::Backend(e.to_string()))?;
@@ -326,12 +346,13 @@ impl UserStore for SqliteUserStore {
                     r.get::<_, f64>(4)?,
                     r.get::<_, f64>(5)?,
                     r.get::<_, u32>(6)?,
+                    r.get::<_, u32>(7)?,
                 ))
             })
             .map_err(|e| StorageError::Backend(e.to_string()))?;
         let mut out = Vec::new();
         for row in rows {
-            let (item_id, track_s, rating_i, dt_s, elapsed, sched, mistakes) =
+            let (item_id, track_s, rating_i, dt_s, elapsed, sched, mistakes, duration_ms) =
                 row.map_err(|e| StorageError::Backend(e.to_string()))?;
             let Some(track) = SkillTrack::from_code(&track_s) else {
                 continue;
@@ -349,6 +370,7 @@ impl UserStore for SqliteUserStore {
                 elapsed_days: elapsed as f32,
                 scheduled_days: sched as f32,
                 mistakes,
+                duration_ms,
             });
         }
         out.reverse();
@@ -455,6 +477,12 @@ impl UserStore for SqliteUserStore {
             params![backup.theme.attr()],
         )
         .map_err(|e| StorageError::Backend(e.to_string()))?;
+        let adaptive_raw = serde_json::to_string(&backup.adaptive_profile)?;
+        tx.execute(
+            "INSERT INTO kv_meta (key, value) VALUES ('adaptive_profile', ?1)",
+            params![adaptive_raw],
+        )
+        .map_err(|e| StorageError::Backend(e.to_string()))?;
 
         for card in &backup.cards {
             let stability = card.fsrs_state.map(|m| m.stability as f64);
@@ -478,8 +506,8 @@ impl UserStore for SqliteUserStore {
         }
         for log in &backup.review_logs {
             tx.execute(
-                "INSERT INTO review_logs (item_id, track, rating, reviewed_at, elapsed_days, scheduled_days, mistakes)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO review_logs (item_id, track, rating, reviewed_at, elapsed_days, scheduled_days, mistakes, duration_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     log.key.item_id.raw(),
                     log.key.track.code(),
@@ -488,6 +516,7 @@ impl UserStore for SqliteUserStore {
                     log.elapsed_days as f64,
                     log.scheduled_days as f64,
                     log.mistakes,
+                    log.duration_ms,
                 ],
             )
             .map_err(|e| StorageError::Backend(e.to_string()))?;

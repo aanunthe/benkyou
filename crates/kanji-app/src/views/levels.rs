@@ -2,7 +2,7 @@ use crate::components::progress_bar::ProgressBar;
 use crate::state::{AppRoute, AppState};
 use chrono::Utc;
 use dioxus::prelude::*;
-use kanji_core::{summarize_level, JlptLevel, MasteryExamSession};
+use kanji_core::{summarize_level, JlptLevel};
 
 #[component]
 pub fn LevelsView(mut state: AppState) -> Element {
@@ -77,13 +77,12 @@ pub fn LevelsView(mut state: AppState) -> Element {
                         .collect();
                     let locked = !st.is_unlocked;
                     let st_pct = st.readiness * 100.0;
-                    let exam_stage = stage.prerequisite().unwrap_or(stage);
-                    let exam_label = if exam_stage.level() == JlptLevel::N5 {
-                        format!("N5 {}", exam_stage.label())
+                    let prereq_stage = stage.prerequisite().unwrap_or(stage);
+                    let prereq_label = if prereq_stage.level() == JlptLevel::N5 {
+                        format!("N5 {}", prereq_stage.label())
                     } else {
-                        exam_stage.label().to_string()
+                        prereq_stage.label().to_string()
                     };
-                    let manifest_for_exam = manifest.clone();
 
                     rsx! {
                         section { key: "{stage.code()}", class: "section",
@@ -100,23 +99,8 @@ pub fn LevelsView(mut state: AppState) -> Element {
                             }
 
                             if locked {
-                                div { class: "stack-sm",
-                                    p { class: "body-sm muted", style: "margin: 0;",
-                                        "Reach 80% in {exam_label} to unlock, or pass the mastery exam with at least 80% in both writing and reading."
-                                    }
-                                    button {
-                                        r#type: "button",
-                                        class: "btn btn-primary",
-                                        style: "align-self: flex-start;",
-                                        onclick: move |_| {
-                                            let exam = MasteryExamSession::generate(&manifest_for_exam, exam_stage, 15);
-                                            state.ensure_pack_async(exam_stage.level());
-                                            state.active_exam.set(Some(exam));
-                                            state.last_exam_grade.set(None);
-                                            state.route.set(AppRoute::Exam { stage: exam_stage });
-                                        },
-                                        "Take {exam_stage.label()} mastery exam"
-                                    }
+                                p { class: "body-sm muted", style: "margin: 0;",
+                                    "Reach 80% in {prereq_label} to unlock this stage."
                                 }
                             } else {
                                 div { class: "char-grid",

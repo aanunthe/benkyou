@@ -90,9 +90,9 @@ pub enum WritingScaffold {
 impl WritingScaffold {
     pub fn label(self) -> &'static str {
         match self {
-            WritingScaffold::Trace => "Trace",
-            WritingScaffold::StartHint => "Start Hint",
-            WritingScaffold::BlankRecall => "Blank Recall",
+            WritingScaffold::Trace => "Guided trace",
+            WritingScaffold::StartHint => "First try · start hint",
+            WritingScaffold::BlankRecall => "No assistance",
         }
     }
 
@@ -100,10 +100,13 @@ impl WritingScaffold {
         let Some(p) = progress else {
             return WritingScaffold::Trace;
         };
+        if p.reps == 0 {
+            return WritingScaffold::StartHint;
+        }
         let stability = p.fsrs_state.map(|m| m.stability).unwrap_or(0.0);
-        if p.reps < 2 || stability < 2.0 {
+        if stability < 1.0 {
             WritingScaffold::Trace
-        } else if p.reps < 4 || stability < 7.0 {
+        } else if stability < 2.0 {
             WritingScaffold::StartHint
         } else {
             WritingScaffold::BlankRecall
@@ -163,6 +166,8 @@ pub struct ReviewLogEntry {
     pub elapsed_days: f32,
     pub scheduled_days: f32,
     pub mistakes: u32,
+    #[serde(default)]
+    pub duration_ms: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -263,6 +268,17 @@ impl SrsEngine {
         mistakes: u32,
         now: DateTime<Utc>,
     ) -> (CardProgress, ReviewLogEntry) {
+        self.review_timed(progress, rating, mistakes, 0, now)
+    }
+
+    pub fn review_timed(
+        &self,
+        progress: &CardProgress,
+        rating: ReviewRating,
+        mistakes: u32,
+        duration_ms: u32,
+        now: DateTime<Utc>,
+    ) -> (CardProgress, ReviewLogEntry) {
         let prev = progress.fsrs_state.map(MemoryState::from);
         let elapsed_u32 = Self::elapsed_days_u32(progress, now);
         let elapsed_f32 = progress
@@ -305,6 +321,7 @@ impl SrsEngine {
             elapsed_days: elapsed_f32,
             scheduled_days: interval_days,
             mistakes,
+            duration_ms,
         };
 
         (updated, log)

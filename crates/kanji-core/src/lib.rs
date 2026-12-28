@@ -1,6 +1,7 @@
 //! Core domain, stroke engine, SRS scheduler, certification planner,
 //! Mastery Exam, session builder, backup, and storage for Benkyou.
 
+pub mod adaptive;
 pub mod backup;
 pub mod exam;
 pub mod model;
@@ -12,6 +13,10 @@ pub mod srs;
 pub mod storage;
 pub mod stroke;
 
+pub use adaptive::{
+    build_adaptive_session, build_intensive_drill, AdaptiveProfile, FluencyTier,
+    SectionTimingStats,
+};
 pub use backup::{BackupError, BackupSnapshot};
 pub use exam::{
     ExamAttemptRecord, ExamGrade, ExamItemResult, MasteryExamItem, MasteryExamSession,

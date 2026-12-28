@@ -447,8 +447,8 @@ impl LevelPack {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ThemeMode {
-    #[default]
     WashiLight,
+    #[default]
     SumiDark,
 }
 

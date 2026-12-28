@@ -2,44 +2,32 @@ use crate::platform;
 use chrono::{Duration, Utc};
 use dioxus::prelude::*;
 use kanji_core::{
-    BackupSnapshot, CardKey, CardProgress, CertificationPlan, CurriculumCache, CurriculumManifest,
-    CurriculumStage, DailySessionPlan, ExamAttemptRecord, ExamGrade, ItemId, JlptLevel,
-    MasteryExamSession, ProgressSnapshot, ReviewRating, SkillTrack, SrsEngine, StudyItem,
-    ThemeMode, UserStore,
+    AdaptiveProfile, BackupSnapshot, CardKey, CardProgress, CurriculumCache, CurriculumManifest,
+    CurriculumStage, DailySessionPlan, ItemId, JlptLevel, ProgressSnapshot, ReviewRating,
+    SkillTrack, SrsEngine, StudyItem, UserStore,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppRoute {
-    Onboarding,
     Dashboard,
     Levels,
     Settings,
-    /// Mandatory Learn walkthrough for an item (optionally returning into the active session).
+    /// Mandatory first-encounter Learn walkthrough (Trace -> Recall).
     Learn {
         item_id: ItemId,
         in_session: bool,
     },
-    /// Active Practice session (either Today's Session or a single-item drill).
+    /// Active adaptive Practice session (or a single-item drill).
     Practice {
         single_item: Option<(ItemId, SkillTrack)>,
-    },
-    /// Strict proctored Mastery Exam for a locked stage.
-    Exam {
-        stage: CurriculumStage,
     },
 }
 
 impl AppRoute {
     pub fn is_focus_mode(&self) -> bool {
-        matches!(
-            self,
-            AppRoute::Onboarding
-                | AppRoute::Learn { .. }
-                | AppRoute::Practice { .. }
-                | AppRoute::Exam { .. }
-        )
+        matches!(self, AppRoute::Learn { .. } | AppRoute::Practice { .. })
     }
 }
 
@@ -49,15 +37,13 @@ pub struct AppState {
     pub cache: Signal<CurriculumCache>,
     pub load_error: Signal<Option<String>>,
     pub loading_level: Signal<Option<JlptLevel>>,
-    pub plan: Signal<Option<CertificationPlan>>,
     pub snapshot: Signal<ProgressSnapshot>,
-    pub theme: Signal<ThemeMode>,
+    /// Silent background timing & fluency profile (never displayed as a plan).
+    pub adaptive: Signal<AdaptiveProfile>,
     pub route: Signal<AppRoute>,
     pub selected_level: Signal<JlptLevel>,
     pub active_session: Signal<Option<DailySessionPlan>>,
     pub session_index: Signal<usize>,
-    pub active_exam: Signal<Option<MasteryExamSession>>,
-    pub last_exam_grade: Signal<Option<ExamGrade>>,
     pub status_banner: Signal<Option<(String, bool)>>, // (message, is_error)
     pub store: Signal<Rc<RefCell<Box<dyn UserStore>>>>,
 }
@@ -65,33 +51,20 @@ pub struct AppState {
 impl AppState {
     pub fn init() -> Self {
         let store_box = platform::open_user_store();
-        let initial_plan = store_box.load_plan().ok().flatten();
-        let initial_theme = store_box.load_theme().unwrap_or(ThemeMode::WashiLight);
         let initial_snapshot = store_box.load_snapshot().unwrap_or_default();
-        let initial_route = if initial_plan.is_some() {
-            AppRoute::Dashboard
-        } else {
-            AppRoute::Onboarding
-        };
-        let initial_level = initial_plan
-            .as_ref()
-            .map(|p| p.target_level)
-            .unwrap_or(JlptLevel::N5);
+        let initial_adaptive = store_box.load_adaptive_profile().unwrap_or_default();
 
         Self {
             manifest: use_signal(|| None),
             cache: use_signal(CurriculumCache::default),
             load_error: use_signal(|| None),
             loading_level: use_signal(|| None),
-            plan: use_signal(|| initial_plan),
             snapshot: use_signal(|| initial_snapshot),
-            theme: use_signal(|| initial_theme),
-            route: use_signal(|| initial_route),
-            selected_level: use_signal(|| initial_level),
+            adaptive: use_signal(|| initial_adaptive),
+            route: use_signal(|| AppRoute::Dashboard),
+            selected_level: use_signal(|| JlptLevel::N5),
             active_session: use_signal(|| None),
             session_index: use_signal(|| 0),
-            active_exam: use_signal(|| None),
-            last_exam_grade: use_signal(|| None),
             status_banner: use_signal(|| None),
             store: use_signal(|| Rc::new(RefCell::new(store_box))),
         }
@@ -103,22 +76,6 @@ impl AppState {
 
     pub fn clear_banner(&mut self) {
         self.status_banner.set(None);
-    }
-
-    pub fn toggle_theme(&mut self) {
-        let next = self.theme.read().toggle();
-        self.theme.set(next);
-        let store_rc = self.store.read().clone();
-        let _ = store_rc.borrow_mut().save_theme(next);
-    }
-
-    pub fn save_plan(&mut self, plan: CertificationPlan) {
-        let store_rc = self.store.read().clone();
-        if let Err(e) = store_rc.borrow_mut().save_plan(&plan) {
-            self.set_banner(format!("Failed to save plan: {e}"), true);
-            return;
-        }
-        self.plan.set(Some(plan));
     }
 
     pub fn ensure_pack_async(mut self, level: JlptLevel) {
@@ -146,7 +103,7 @@ impl AppState {
         self.cache.read().item(id).cloned()
     }
 
-    /// Marks an item as having completed the mandatory Learn walkthrough and schedules its
+    /// Marks an item as having completed the Learn walkthrough and schedules its
     /// Writing (if applicable) and ContextReading cards for immediate FSRS review.
     pub fn complete_learn(&mut self, item: &StudyItem) {
         let now = Utc::now();
@@ -158,7 +115,6 @@ impl AppState {
         if item.has_writing_track() {
             let w_key = CardKey::new(item.id, SkillTrack::Writing);
             if !self.snapshot.read().cards.contains_key(&w_key) {
-                // Space initial writing recall right after reading so both enter active practice.
                 let mut wc = CardProgress::newly_learned(w_key, now);
                 wc.due_at = now + Duration::seconds(1);
                 to_upsert.push(wc);
@@ -177,22 +133,57 @@ impl AppState {
         }
     }
 
-    /// Records a single FSRS review for one independent skill track (`Writing` or `ContextReading`).
-    pub fn submit_review(
+    /// Completes the Learn walkthrough and marks the Writing track "good to go",
+    /// immediately graduating future writing reviews to zero-assistance BlankRecall while
+    /// feeding the recall duration silently into the on-device adaptive engine.
+    pub fn complete_learn_good_to_go(&mut self, item: &StudyItem, duration_ms: u32) {
+        self.complete_learn(item);
+        if item.has_writing_track() {
+            self.submit_review_timed(
+                item.id,
+                item.stage,
+                SkillTrack::Writing,
+                item.stroke_count,
+                ReviewRating::Good,
+                0,
+                duration_ms,
+            );
+        }
+    }
+
+    /// Counts currently due FSRS review cards across all learned items.
+    pub fn today_due_count(&self) -> usize {
+        let now = Utc::now();
+        self.snapshot
+            .read()
+            .cards
+            .values()
+            .filter(|c| c.is_due(now))
+            .count()
+    }
+
+    /// Records a single timed FSRS review locally and updates the silent adaptive profile.
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_review_timed(
         &mut self,
         item_id: ItemId,
+        stage: CurriculumStage,
         track: SkillTrack,
+        stroke_count: u8,
         rating: ReviewRating,
         mistakes: u32,
+        duration_ms: u32,
     ) {
         let now = Utc::now();
-        let retention = self
-            .plan
-            .read()
-            .as_ref()
-            .map(|p| p.desired_retention)
-            .unwrap_or(0.90);
-        let engine = SrsEngine::new(retention);
+        let effective = self.adaptive.read().effective_rating(
+            stage,
+            track,
+            duration_ms,
+            stroke_count,
+            mistakes,
+            rating,
+        );
+        let engine = SrsEngine::default();
         let key = CardKey::new(item_id, track);
         let existing = self
             .snapshot
@@ -201,7 +192,10 @@ impl AppState {
             .get(&key)
             .cloned()
             .unwrap_or_else(|| CardProgress::newly_learned(key, now));
-        let (updated, log) = engine.review(&existing, rating, mistakes, now);
+        let (updated, log) = engine.review_timed(&existing, effective, mistakes, duration_ms, now);
+
+        let mut next_adaptive = self.adaptive.read().clone();
+        next_adaptive.record_attempt(stage, track, duration_ms, stroke_count, mistakes, rating);
 
         let store_rc = self.store.read().clone();
         {
@@ -211,53 +205,10 @@ impl AppState {
                 return;
             }
             let _ = st.append_review_log(&log);
+            let _ = st.save_adaptive_profile(&next_adaptive);
         }
         self.snapshot.write().cards.insert(key, updated);
-    }
-
-    /// Grades and persists a completed Mastery Exam attempt; seeds FSRS cards on strict >= 80% pass.
-    pub fn finalize_exam(&mut self, exam: &MasteryExamSession) -> Option<ExamGrade> {
-        let manifest = self.manifest.read().clone()?;
-        let now = Utc::now();
-        let grade = exam.grade(&manifest, now);
-        let unlocked = if grade.record.passed {
-            Some(exam.stage)
-        } else {
-            None
-        };
-
-        let store_rc = self.store.read().clone();
-        {
-            let mut st = store_rc.borrow_mut();
-            if !grade.seeded_cards.is_empty() {
-                if let Err(e) = st.upsert_cards(&grade.seeded_cards) {
-                    self.set_banner(format!("Failed to save exam cards: {e}"), true);
-                    return None;
-                }
-            }
-            let _ = st.record_exam_attempt(&grade.record, unlocked);
-        }
-
-        let mut snap = self.snapshot.write();
-        for c in &grade.seeded_cards {
-            snap.cards.insert(c.key, c.clone());
-        }
-        if let Some(stage) = unlocked {
-            snap.exam_unlocked_stages.insert(stage);
-        }
-        drop(snap);
-
-        self.last_exam_grade.set(Some(grade.clone()));
-        self.active_exam.set(None);
-        Some(grade)
-    }
-
-    pub fn load_exam_records(&self) -> Vec<ExamAttemptRecord> {
-        self.store
-            .read()
-            .borrow()
-            .load_exam_records()
-            .unwrap_or_default()
+        self.adaptive.set(next_adaptive);
     }
 
     pub fn export_backup_json(&self) -> Result<String, String> {
@@ -284,12 +235,9 @@ impl AppState {
             .borrow()
             .load_snapshot()
             .map_err(|e| e.to_string())?;
-        self.plan.set(snap.plan);
-        self.theme.set(snap.theme);
+        self.adaptive.set(snap.adaptive_profile);
         self.snapshot.set(new_snapshot);
-        if self.plan.read().is_some() {
-            self.route.set(AppRoute::Dashboard);
-        }
+        self.route.set(AppRoute::Dashboard);
         Ok(())
     }
 }

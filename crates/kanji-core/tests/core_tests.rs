@@ -141,34 +141,26 @@ fn fsrs_dual_tracks_and_strict_80_gate() {
     assert!(w1.due_at > now);
     assert_eq!(log1.key.track, SkillTrack::Writing);
 
-    // Check WritingScaffold progression.
+    // Check WritingScaffold progression:
+    // unseen -> Trace, newly learned (reps=0) -> StartHint, Again -> Trace,
+    // Hard -> StartHint, Good/Easy ("good to go") -> BlankRecall (zero assistance).
+    let (w_again, _) = engine.review(&w0, ReviewRating::Again, 3, now);
+    let (w_hard, _) = engine.review(&w0, ReviewRating::Hard, 1, now);
     assert_eq!(WritingScaffold::from_progress(None), WritingScaffold::Trace);
     assert_eq!(
-        WritingScaffold::from_progress(Some(&w1)),
-        WritingScaffold::Trace
-    );
-    let mid = CardProgress {
-        reps: 3,
-        fsrs_state: Some(FsrsMemory {
-            stability: 4.0,
-            difficulty: 5.0,
-        }),
-        ..w1.clone()
-    };
-    assert_eq!(
-        WritingScaffold::from_progress(Some(&mid)),
+        WritingScaffold::from_progress(Some(&w0)),
         WritingScaffold::StartHint
     );
-    let strong = CardProgress {
-        reps: 5,
-        fsrs_state: Some(FsrsMemory {
-            stability: 12.0,
-            difficulty: 4.2,
-        }),
-        ..w1
-    };
     assert_eq!(
-        WritingScaffold::from_progress(Some(&strong)),
+        WritingScaffold::from_progress(Some(&w_again)),
+        WritingScaffold::Trace
+    );
+    assert_eq!(
+        WritingScaffold::from_progress(Some(&w_hard)),
+        WritingScaffold::StartHint
+    );
+    assert_eq!(
+        WritingScaffold::from_progress(Some(&w1)),
         WritingScaffold::BlankRecall
     );
 
@@ -349,11 +341,86 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
     assert!(!ev_wild.accepted);
 }
 
+#[test]
+fn adaptive_timing_engine_and_no_skip_gating() {
+    use kanji_core::{
+        build_adaptive_session, build_intensive_drill, AdaptiveProfile, FluencyTier,
+    };
+
+    let (manifest, _) = load_all_items();
+    let now = Utc::now();
+    let snap = ProgressSnapshot::default();
+
+    // Fast, clean attempts infer Accelerated fluency and silently upgrade Good -> Easy,
+    // yet N5Katakana stays strictly locked below 80% readiness (never skipped).
+    let mut fast = AdaptiveProfile::default();
+    for _ in 0..5 {
+        fast.record_attempt(
+            CurriculumStage::N5Hiragana,
+            SkillTrack::Writing,
+            2400,
+            3,
+            0,
+            ReviewRating::Good,
+        );
+    }
+    assert_eq!(
+        fast.stage_fluency(CurriculumStage::N5Hiragana),
+        FluencyTier::Accelerated
+    );
+    assert_eq!(fast.new_items_budget(CurriculumStage::N5Hiragana), 24);
+    assert_eq!(
+        fast.effective_rating(
+            CurriculumStage::N5Hiragana,
+            SkillTrack::Writing,
+            2400,
+            3,
+            0,
+            ReviewRating::Good
+        ),
+        ReviewRating::Easy
+    );
+    assert!(!snap.is_stage_unlocked(&manifest, CurriculumStage::N5Katakana));
+    let fast_sess = build_adaptive_session(&manifest, &snap, &fast, now, 40);
+    assert!(!fast_sess.cards.is_empty());
+    assert!(fast_sess
+        .cards
+        .iter()
+        .all(|c| c.stage == CurriculumStage::N5Hiragana));
+
+    // Slow, mistake-prone attempts infer Novice fluency with smaller new batch and heavier reinforcement.
+    let mut slow = AdaptiveProfile::default();
+    for _ in 0..3 {
+        slow.record_attempt(
+            CurriculumStage::N5Hiragana,
+            SkillTrack::Writing,
+            22_000,
+            3,
+            2,
+            ReviewRating::Again,
+        );
+    }
+    assert_eq!(
+        slow.stage_fluency(CurriculumStage::N5Hiragana),
+        FluencyTier::Novice
+    );
+    assert_eq!(slow.new_items_budget(CurriculumStage::N5Hiragana), 4);
+    assert_eq!(slow.reinforcement_budget(CurriculumStage::N5Hiragana), 8);
+
+    // Intensive drill is never empty even for a brand-new learner.
+    let drill = build_intensive_drill(&manifest, &snap, &slow, now, 12);
+    assert_eq!(drill.cards.len(), 12);
+    assert!(drill
+        .cards
+        .iter()
+        .all(|c| c.stage == CurriculumStage::N5Hiragana));
+}
+
 #[cfg(feature = "sqlite")]
 #[test]
 fn sqlite_store_and_json_backup_round_trip() {
     use kanji_core::storage::sqlite::SqliteUserStore;
-    use kanji_core::{BackupSnapshot, ThemeMode, UserStore};
+    use kanji_core::{AdaptiveProfile, BackupSnapshot, ThemeMode, UserStore};
     let mut store = SqliteUserStore::open_in_memory().expect("sqlite in-memory");
     let now = Utc::now();
     let plan = CertificationPlan::new(
@@ -363,6 +430,17 @@ fn sqlite_store_and_json_backup_round_trip() {
     );
     store.save_plan(&plan).unwrap();
     store.save_theme(ThemeMode::SumiDark).unwrap();
+
+    let mut adaptive = AdaptiveProfile::default();
+    adaptive.record_attempt(
+        CurriculumStage::N5Hiragana,
+        SkillTrack::ContextReading,
+        1800,
+        1,
+        0,
+        ReviewRating::Good,
+    );
+    store.save_adaptive_profile(&adaptive).unwrap();
 
     let card = CardProgress {
         key: CardKey::new(kanji_core::ItemId::new(42), SkillTrack::Writing),
@@ -377,6 +455,9 @@ fn sqlite_store_and_json_backup_round_trip() {
         last_reviewed_at: Some(now),
     };
     store.upsert_card(&card).unwrap();
+    let engine = SrsEngine::default();
+    let (_, timed_log) = engine.review_timed(&card, ReviewRating::Good, 0, 3450, now);
+    store.append_review_log(&timed_log).unwrap();
 
     let backup = store.export_backup().unwrap();
     let json = backup.export_json().unwrap();
@@ -384,6 +465,8 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(parsed.cards.len(), 1);
     assert_eq!(parsed.theme, ThemeMode::SumiDark);
     assert_eq!(parsed.plan.as_ref().unwrap().target_level, JlptLevel::N3);
+    assert_eq!(parsed.adaptive_profile.total_practice_ms, 1800);
+    assert_eq!(parsed.review_logs[0].duration_ms, 3450);
 
     // Reject corrupted stability.
     let mut bad = parsed.clone();
@@ -399,4 +482,6 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(snap2.cards.len(), 1);
     assert_eq!(store2.load_theme().unwrap(), ThemeMode::SumiDark);
     assert_eq!(store2.load_plan().unwrap().unwrap().target_level, JlptLevel::N3);
+    assert_eq!(store2.load_adaptive_profile().unwrap().total_practice_ms, 1800);
+    assert_eq!(store2.load_review_logs(10).unwrap()[0].duration_ms, 3450);
 }

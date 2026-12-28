@@ -3,6 +3,7 @@ pub mod sqlite;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+use crate::adaptive::AdaptiveProfile;
 use crate::backup::BackupSnapshot;
 use crate::exam::ExamAttemptRecord;
 use crate::model::{CurriculumStage, ThemeMode};
@@ -27,6 +28,9 @@ pub trait UserStore {
 
     fn load_theme(&self) -> Result<ThemeMode, StorageError>;
     fn save_theme(&mut self, theme: ThemeMode) -> Result<(), StorageError>;
+
+    fn load_adaptive_profile(&self) -> Result<AdaptiveProfile, StorageError>;
+    fn save_adaptive_profile(&mut self, profile: &AdaptiveProfile) -> Result<(), StorageError>;
 
     fn load_snapshot(&self) -> Result<ProgressSnapshot, StorageError>;
     fn upsert_card(&mut self, card: &CardProgress) -> Result<(), StorageError>;
@@ -58,6 +62,7 @@ pub trait UserStore {
             review_logs: self.load_review_logs(50_000)?,
             exam_records: self.load_exam_records()?,
             exam_unlocked_stages: unlocked,
+            adaptive_profile: self.load_adaptive_profile()?,
         })
     }
 
@@ -69,6 +74,7 @@ pub trait UserStore {
 pub struct InMemoryUserStore {
     plan: Option<CertificationPlan>,
     theme: ThemeMode,
+    adaptive_profile: AdaptiveProfile,
     cards: HashMap<CardKey, CardProgress>,
     review_logs: Vec<ReviewLogEntry>,
     exam_records: Vec<ExamAttemptRecord>,
@@ -91,6 +97,15 @@ impl UserStore for InMemoryUserStore {
 
     fn save_theme(&mut self, theme: ThemeMode) -> Result<(), StorageError> {
         self.theme = theme;
+        Ok(())
+    }
+
+    fn load_adaptive_profile(&self) -> Result<AdaptiveProfile, StorageError> {
+        Ok(self.adaptive_profile.clone())
+    }
+
+    fn save_adaptive_profile(&mut self, profile: &AdaptiveProfile) -> Result<(), StorageError> {
+        self.adaptive_profile = profile.clone();
         Ok(())
     }
 
@@ -143,6 +158,7 @@ impl UserStore for InMemoryUserStore {
     fn import_backup(&mut self, backup: &BackupSnapshot) -> Result<(), StorageError> {
         self.plan = backup.plan.clone();
         self.theme = backup.theme;
+        self.adaptive_profile = backup.adaptive_profile.clone();
         self.cards = backup.cards.iter().cloned().map(|c| (c.key, c)).collect();
         self.review_logs = backup.review_logs.clone();
         self.exam_records = backup.exam_records.clone();

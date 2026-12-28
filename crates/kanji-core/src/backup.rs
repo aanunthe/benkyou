@@ -1,3 +1,4 @@
+use crate::adaptive::AdaptiveProfile;
 use crate::exam::ExamAttemptRecord;
 use crate::model::{CurriculumStage, ThemeMode};
 use crate::planner::CertificationPlan;
@@ -28,6 +29,8 @@ pub struct BackupSnapshot {
     pub review_logs: Vec<ReviewLogEntry>,
     pub exam_records: Vec<ExamAttemptRecord>,
     pub exam_unlocked_stages: Vec<CurriculumStage>,
+    #[serde(default)]
+    pub adaptive_profile: AdaptiveProfile,
 }
 
 impl BackupSnapshot {

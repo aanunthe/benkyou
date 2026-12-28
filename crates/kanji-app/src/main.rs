@@ -4,13 +4,11 @@ mod state;
 mod views;
 
 use dioxus::prelude::*;
-use kanji_core::{CurriculumCache, JlptLevel, ThemeMode};
+use kanji_core::{CurriculumCache, JlptLevel};
 use state::{AppRoute, AppState};
 use views::dashboard::DashboardView;
-use views::exam::ExamView;
 use views::learn::LearnView;
 use views::levels::LevelsView;
-use views::onboarding::OnboardingView;
 use views::practice::PracticeView;
 use views::settings::SettingsView;
 
@@ -48,7 +46,6 @@ fn App() -> Element {
         }
     });
 
-    let theme = *state.theme.read();
     let route = state.route.read().clone();
     let is_focus = route.is_focus_mode();
     let banner = state.status_banner.read().clone();
@@ -61,12 +58,10 @@ fn App() -> Element {
 
     rsx! {
         document::Meta { name: "viewport", content: "width=device-width, initial-scale=1.0, viewport-fit=cover" }
-        document::Meta {
-            name: "theme-color",
-            content: if theme == ThemeMode::WashiLight { "#F8F9FA" } else { "#10141A" },
-        }
+        document::Meta { name: "color-scheme", content: "dark" }
+        document::Meta { name: "theme-color", content: "#0D0D0D" }
         document::Meta { name: "apple-mobile-web-app-capable", content: "yes" }
-        document::Meta { name: "apple-mobile-web-app-status-bar-style", content: "default" }
+        document::Meta { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" }
         document::Meta { name: "apple-mobile-web-app-title", content: "Benkyou" }
         document::Link { rel: "manifest", href: "./manifest.webmanifest" }
         document::Link { rel: "icon", r#type: "image/svg+xml", href: platform::ICON_SVG_ASSET }
@@ -78,7 +73,6 @@ fn App() -> Element {
 
         div {
             class: "sheet",
-            "data-theme": theme.attr(),
 
             main {
                 class: if is_focus { "sheet-body focus" } else { "sheet-body" },
@@ -103,7 +97,6 @@ fn App() -> Element {
                 }
 
                 match route {
-                    AppRoute::Onboarding => rsx! { OnboardingView { state } },
                     AppRoute::Dashboard => rsx! { DashboardView { state } },
                     AppRoute::Levels => rsx! { LevelsView { state } },
                     AppRoute::Settings => rsx! { SettingsView { state } },
@@ -113,35 +106,90 @@ fn App() -> Element {
                     AppRoute::Practice { single_item } => rsx! {
                         PracticeView { state, single_item }
                     },
-                    AppRoute::Exam { stage } => rsx! {
-                        ExamView { state, stage }
-                    },
                 }
             }
 
             if !is_focus {
-                nav { class: "bottom-nav",
-                    button {
-                        r#type: "button",
-                        class: if matches!(*state.route.read(), AppRoute::Dashboard) { "nav-tab active" } else { "nav-tab" },
-                        onclick: move |_| state.route.set(AppRoute::Dashboard),
-                        "Today"
-                    }
-                    button {
-                        r#type: "button",
-                        class: if matches!(*state.route.read(), AppRoute::Levels) { "nav-tab active" } else { "nav-tab" },
-                        onclick: move |_| {
-                            let lvl = *state.selected_level.read();
-                            state.ensure_pack_async(lvl);
-                            state.route.set(AppRoute::Levels);
-                        },
-                        "Levels"
-                    }
-                    button {
-                        r#type: "button",
-                        class: if matches!(*state.route.read(), AppRoute::Settings) { "nav-tab active" } else { "nav-tab" },
-                        onclick: move |_| state.route.set(AppRoute::Settings),
-                        "Settings"
+                {
+                    let is_today = matches!(*state.route.read(), AppRoute::Dashboard);
+                    let is_levels = matches!(*state.route.read(), AppRoute::Levels);
+                    let is_settings = matches!(*state.route.read(), AppRoute::Settings);
+                    let due_badge = state.today_due_count();
+                    rsx! {
+                        div { class: "dock-wrap",
+                            nav { class: "bottom-dock", "aria-label": "Main navigation",
+                                button {
+                                    r#type: "button",
+                                    class: if is_today { "dock-tab active" } else { "dock-tab" },
+                                    "aria-current": if is_today { "page" } else { "" },
+                                    onclick: move |_| state.route.set(AppRoute::Dashboard),
+                                    svg {
+                                        width: "18",
+                                        height: "18",
+                                        view_box: "0 0 24 24",
+                                        fill: "none",
+                                        stroke: "currentColor",
+                                        stroke_width: "1.8",
+                                        stroke_linecap: "round",
+                                        stroke_linejoin: "round",
+                                        "aria-hidden": "true",
+                                        circle { cx: "12", cy: "12", r: "4.2" }
+                                        path { d: "M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" }
+                                    }
+                                    span { "Today" }
+                                    if due_badge > 0 {
+                                        span { class: "dock-badge tabular", "{due_badge}" }
+                                    }
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: if is_levels { "dock-tab active" } else { "dock-tab" },
+                                    "aria-current": if is_levels { "page" } else { "" },
+                                    onclick: move |_| {
+                                        let lvl = *state.selected_level.read();
+                                        state.ensure_pack_async(lvl);
+                                        state.route.set(AppRoute::Levels);
+                                    },
+                                    svg {
+                                        width: "18",
+                                        height: "18",
+                                        view_box: "0 0 24 24",
+                                        fill: "none",
+                                        stroke: "currentColor",
+                                        stroke_width: "1.8",
+                                        stroke_linecap: "round",
+                                        stroke_linejoin: "round",
+                                        "aria-hidden": "true",
+                                        rect { x: "3.5", y: "3.5", width: "17", height: "17", rx: "2.5" }
+                                        line { x1: "12", y1: "3.5", x2: "12", y2: "20.5" }
+                                        line { x1: "3.5", y1: "12", x2: "20.5", y2: "12" }
+                                    }
+                                    span { "Levels" }
+                                }
+                                span { class: "dock-divider", "aria-hidden": "true" }
+                                button {
+                                    r#type: "button",
+                                    class: if is_settings { "dock-icon-btn active" } else { "dock-icon-btn" },
+                                    "aria-label": "Settings",
+                                    title: "Settings",
+                                    "aria-current": if is_settings { "page" } else { "" },
+                                    onclick: move |_| state.route.set(AppRoute::Settings),
+                                    svg {
+                                        width: "18",
+                                        height: "18",
+                                        view_box: "0 0 24 24",
+                                        fill: "none",
+                                        stroke: "currentColor",
+                                        stroke_width: "1.8",
+                                        stroke_linecap: "round",
+                                        stroke_linejoin: "round",
+                                        "aria-hidden": "true",
+                                        circle { cx: "12", cy: "12", r: "3" }
+                                        path { d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

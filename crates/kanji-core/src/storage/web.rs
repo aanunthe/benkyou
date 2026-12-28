@@ -1,3 +1,4 @@
+use crate::adaptive::AdaptiveProfile;
 use crate::backup::{BackupSnapshot, BACKUP_SCHEMA_VERSION};
 use crate::exam::ExamAttemptRecord;
 use crate::model::{CurriculumStage, ThemeMode};
@@ -42,6 +43,7 @@ impl WebUserStore {
             review_logs: self.inner.load_review_logs(10_000)?,
             exam_records: self.inner.load_exam_records()?,
             exam_unlocked_stages: unlocked,
+            adaptive_profile: self.inner.load_adaptive_profile()?,
         };
         let raw = serde_json::to_string(&backup)?;
         write_local_storage(STORAGE_KEY, &raw)
@@ -93,6 +95,15 @@ impl UserStore for WebUserStore {
 
     fn save_theme(&mut self, theme: ThemeMode) -> Result<(), StorageError> {
         self.inner.save_theme(theme)?;
+        self.persist()
+    }
+
+    fn load_adaptive_profile(&self) -> Result<AdaptiveProfile, StorageError> {
+        self.inner.load_adaptive_profile()
+    }
+
+    fn save_adaptive_profile(&mut self, profile: &AdaptiveProfile) -> Result<(), StorageError> {
+        self.inner.save_adaptive_profile(profile)?;
         self.persist()
     }
 
