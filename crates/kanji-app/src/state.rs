@@ -224,12 +224,14 @@ impl AppState {
         self.adaptive.set(next_adaptive);
     }
 
-    /// Feeds offline conjugation drill timing & accuracy silently into the local adaptive profile.
+    /// Feeds offline conjugation, transitivity, or keigo drill timing & accuracy
+    /// silently into the local adaptive profile and per-form weakness map.
     pub fn record_conjugation_attempt(
         &mut self,
         stage: CurriculumStage,
         duration_ms: u32,
         correct: bool,
+        form_code: Option<&str>,
     ) {
         let rating = if correct {
             ReviewRating::Good
@@ -239,6 +241,9 @@ impl AppState {
         let mistakes = u32::from(!correct);
         let mut next_adaptive = self.adaptive.read().clone();
         next_adaptive.record_attempt(stage, SkillTrack::Grammar, duration_ms, 1, mistakes, rating);
+        if let Some(code) = form_code {
+            next_adaptive.record_conjugation_form_outcome(code, correct);
+        }
         let store_rc = self.store.read().clone();
         let _ = store_rc.borrow_mut().save_adaptive_profile(&next_adaptive);
         self.adaptive.set(next_adaptive);

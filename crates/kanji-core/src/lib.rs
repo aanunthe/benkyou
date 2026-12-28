@@ -23,8 +23,10 @@ pub use adaptive::{
 pub use backup::{BackupError, BackupSnapshot};
 pub use confusables::{confusable_peers, confusable_tip, ConfusableGroup, CONFUSABLE_GROUPS};
 pub use conjugation::{
-    build_conjugation_drill, conjugate, ConjugationForm, ConjugationPrompt, ConjugationResult,
-    Lexeme, WordClass, LEXEME_BANK,
+    build_conjugation_drill, build_conjugation_drill_adaptive, build_keigo_drill,
+    build_transitivity_drill, conjugate, ConjugationForm, ConjugationPrompt, ConjugationResult,
+    KeigoEntry, KeigoPrompt, KeigoRegister, Lexeme, TransitivityPair, TransitivityPrompt,
+    WordClass, KEIGO_BANK, LEXEME_BANK, TRANSITIVITY_PAIRS,
 };
 pub use exam::{
     ExamAttemptRecord, ExamGrade, ExamItemResult, MasteryExamItem, MasteryExamSession,

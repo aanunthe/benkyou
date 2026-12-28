@@ -747,19 +747,34 @@ fn conjugation_engine_and_confusable_matrix() {
     assert!(sample.matches_input(&sample.expected_kanji));
     assert!(!sample.matches_input("ぜんぜんちがう"));
 
-    // Every lexeme x applicable form produces non-empty output (except inanimate ある passive/causative).
+    // Every lexeme x applicable form produces non-empty output (except inanimate ある impossible forms).
+    assert!(
+        LEXEME_BANK.len() >= 130,
+        "expected >=130 lexemes in LEXEME_BANK, got {}",
+        LEXEME_BANK.len()
+    );
+    let mut seen_lex = std::collections::HashSet::new();
+    let mut lex_levels = std::collections::HashSet::new();
     for l in LEXEME_BANK {
+        assert!(
+            seen_lex.insert(l.dict_kanji),
+            "duplicate lexeme in LEXEME_BANK: {}",
+            l.dict_kanji
+        );
+        lex_levels.insert(l.level);
         for f in ConjugationForm::ALL {
             let res = conjugate(l, f);
             let aru_na = l.dict_kana == "ある"
                 && matches!(
                     f,
-                    ConjugationForm::Passive
+                    ConjugationForm::Desiderative
+                        | ConjugationForm::TeNegative
+                        | ConjugationForm::Passive
                         | ConjugationForm::Causative
                         | ConjugationForm::CausativePassive
                 );
             if !f.applicable_to(l.class) || aru_na {
-                assert!(res.is_none());
+                assert!(res.is_none(), "expected None for {:?} on {}", f, l.dict_kanji);
             } else {
                 let r = res.unwrap_or_else(|| panic!("missing {:?} for {}", f, l.dict_kanji));
                 assert!(!r.kanji.is_empty() && !r.kana.is_empty());
@@ -769,6 +784,133 @@ fn conjugation_engine_and_confusable_matrix() {
             assert!(l.dict_kana.ends_with(|c| "うくぐすつぬぶむる".contains(c)));
         }
     }
+    assert_eq!(lex_levels.len(), 5, "expected all 5 JLPT tiers in LEXEME_BANK");
+
+    // Exact outputs for all 5 new forms across godan/ichidan/irregular/ある/いい/い-adj/な-adj.
+    let taberu = find_lex("食べる");
+    let takai = find_lex("高い");
+    assert_eq!(conjugate(&kau, ConjugationForm::PolitePast).unwrap().kana, "かいました");
+    assert_eq!(conjugate(&kau, ConjugationForm::NegativePast).unwrap().kana, "かわなかった");
+    assert_eq!(conjugate(&kau, ConjugationForm::PoliteNegativePast).unwrap().kana, "かいませんでした");
+    assert_eq!(conjugate(&kau, ConjugationForm::Desiderative).unwrap().kana, "かいたい");
+    assert_eq!(conjugate(&kau, ConjugationForm::TeNegative).unwrap().kana, "かわないで");
+    assert_eq!(conjugate(&aru, ConjugationForm::NegativePast).unwrap().kana, "なかった");
+    assert_eq!(conjugate(&aru, ConjugationForm::PoliteNegativePast).unwrap().kana, "ありませんでした");
+    assert!(conjugate(&aru, ConjugationForm::Desiderative).is_none());
+    assert!(conjugate(&aru, ConjugationForm::TeNegative).is_none());
+    assert_eq!(conjugate(&taberu, ConjugationForm::PolitePast).unwrap().kana, "たべました");
+    assert_eq!(conjugate(&taberu, ConjugationForm::NegativePast).unwrap().kana, "たべなかった");
+    assert_eq!(conjugate(&taberu, ConjugationForm::PoliteNegativePast).unwrap().kana, "たべませんでした");
+    assert_eq!(conjugate(&taberu, ConjugationForm::Desiderative).unwrap().kana, "たべたい");
+    assert_eq!(conjugate(&taberu, ConjugationForm::TeNegative).unwrap().kana, "たべないで");
+    assert_eq!(conjugate(&suru, ConjugationForm::PolitePast).unwrap().kana, "しました");
+    assert_eq!(conjugate(&suru, ConjugationForm::NegativePast).unwrap().kana, "しなかった");
+    assert_eq!(conjugate(&suru, ConjugationForm::PoliteNegativePast).unwrap().kana, "しませんでした");
+    assert_eq!(conjugate(&suru, ConjugationForm::Desiderative).unwrap().kana, "したい");
+    assert_eq!(conjugate(&suru, ConjugationForm::TeNegative).unwrap().kana, "しないで");
+    assert_eq!(conjugate(&kuru, ConjugationForm::PolitePast).unwrap().kana, "きました");
+    assert_eq!(conjugate(&kuru, ConjugationForm::NegativePast).unwrap().kana, "こなかった");
+    assert_eq!(conjugate(&kuru, ConjugationForm::PoliteNegativePast).unwrap().kana, "きませんでした");
+    assert_eq!(conjugate(&kuru, ConjugationForm::Desiderative).unwrap().kana, "きたい");
+    assert_eq!(conjugate(&kuru, ConjugationForm::TeNegative).unwrap().kana, "こないで");
+    assert_eq!(conjugate(&ii, ConjugationForm::PolitePast).unwrap().kana, "よかったです");
+    assert_eq!(conjugate(&ii, ConjugationForm::NegativePast).unwrap().kana, "よくなかった");
+    assert_eq!(conjugate(&ii, ConjugationForm::PoliteNegativePast).unwrap().kana, "よくなかったです");
+    assert_eq!(conjugate(&ii, ConjugationForm::PoliteNegativePast).unwrap().alt_kana.as_deref(), Some("よくありませんでした"));
+    assert_eq!(conjugate(&takai, ConjugationForm::PolitePast).unwrap().kana, "たかかったです");
+    assert_eq!(conjugate(&takai, ConjugationForm::NegativePast).unwrap().kana, "たかくなかった");
+    assert_eq!(conjugate(&takai, ConjugationForm::PoliteNegativePast).unwrap().alt_kana.as_deref(), Some("たかくありませんでした"));
+    assert_eq!(conjugate(&shizuka, ConjugationForm::PolitePast).unwrap().kana, "しずかでした");
+    assert_eq!(conjugate(&shizuka, ConjugationForm::NegativePast).unwrap().alt_kana.as_deref(), Some("しずかではなかった"));
+    assert_eq!(conjugate(&shizuka, ConjugationForm::PoliteNegativePast).unwrap().alt_kana.as_deref(), Some("しずかではありませんでした"));
+
+    // Per-form weakness memory & adaptive drill boosting "te_form" without duplicate cards.
+    use kanji_core::{
+        build_conjugation_drill_adaptive, build_keigo_drill, build_transitivity_drill,
+        KEIGO_BANK, TRANSITIVITY_PAIRS,
+    };
+    let mut weak_prof = AdaptiveProfile::default();
+    for _ in 0..12 {
+        weak_prof.record_conjugation_form_outcome("te_form", false);
+    }
+    assert_eq!(weak_prof.conjugation_weakness.get("te_form").copied(), Some(10));
+    let mut te_base = 0usize;
+    let mut te_boosted = 0usize;
+    let empty_weak = std::collections::BTreeMap::new();
+    for s in 1..=20u64 {
+        let base_set = build_conjugation_drill_adaptive(JlptLevel::N5, s * 97, 16, &empty_weak);
+        let boost_set = build_conjugation_drill_adaptive(
+            JlptLevel::N5,
+            s * 97,
+            16,
+            &weak_prof.conjugation_weakness,
+        );
+        let mut uniq = std::collections::HashSet::new();
+        for p in &boost_set {
+            assert!(
+                uniq.insert((p.dict_kanji.clone(), p.form)),
+                "duplicate card in adaptive conjugation set"
+            );
+        }
+        te_base += base_set.iter().filter(|p| p.form == ConjugationForm::TeForm).count();
+        te_boosted += boost_set.iter().filter(|p| p.form == ConjugationForm::TeForm).count();
+    }
+    assert!(
+        te_boosted > te_base,
+        "expected weakness boost for te_form: boosted={te_boosted} vs base={te_base}"
+    );
+    for _ in 0..10 {
+        weak_prof.record_conjugation_form_outcome("te_form", true);
+    }
+    assert!(!weak_prof.conjugation_weakness.contains_key("te_form"));
+
+    // Transitivity pairs (>=30 unique pairs, balanced answers, exact cloze matching).
+    assert!(
+        TRANSITIVITY_PAIRS.len() >= 30,
+        "expected >=30 transitivity pairs, got {}",
+        TRANSITIVITY_PAIRS.len()
+    );
+    let mut seen_pairs = std::collections::HashSet::new();
+    let mut trans_true = 0usize;
+    let mut trans_false = 0usize;
+    for p in TRANSITIVITY_PAIRS {
+        assert!(seen_pairs.insert((p.intransitive_kanji, p.transitive_kanji)));
+        assert!(p.cloze_jp.contains("＿＿"));
+        assert!(!p.cloze_en.is_empty());
+        if p.answer_is_transitive {
+            trans_true += 1;
+        } else {
+            trans_false += 1;
+        }
+    }
+    assert!(trans_true >= 12 && trans_false >= 12);
+    let t_drill = build_transitivity_drill(JlptLevel::N5, 42, 16);
+    assert!(t_drill.len() >= 8);
+    assert!(t_drill.iter().all(|p| p.level == JlptLevel::N5 && p.matches_choice(p.expected_index)));
+    assert!(t_drill.iter().all(|p| !p.matches_choice(1 - p.expected_index)));
+
+    // Keigo bank (>=18 entries across >=18 distinct verbs, N5 still receives N4 basics).
+    assert!(
+        KEIGO_BANK.len() >= 18,
+        "expected >=18 keigo entries, got {}",
+        KEIGO_BANK.len()
+    );
+    let keigo_verbs: std::collections::HashSet<&str> =
+        KEIGO_BANK.iter().map(|e| e.base_kanji).collect();
+    assert!(
+        keigo_verbs.len() >= 18,
+        "expected >=18 distinct keigo verbs, got {}",
+        keigo_verbs.len()
+    );
+    let k_n5 = build_keigo_drill(JlptLevel::N5, 77, 16);
+    assert!(!k_n5.is_empty());
+    assert!(k_n5.iter().all(|p| p.level <= JlptLevel::N4));
+    let k_sample = &k_n5[0];
+    assert!(k_sample.matches_input(&k_sample.expected_plain_kanji));
+    assert!(k_sample.matches_input(&k_sample.expected_plain_kana));
+    assert!(k_sample.matches_input(&k_sample.expected_polite_kanji));
+    assert!(k_sample.matches_input(&k_sample.expected_polite_kana));
+    assert!(!k_sample.matches_input("でたらめ"));
 
     // Confusable matrix & distractor priority + adaptive queue scheduling.
     let (manifest, _) = load_all_items();
@@ -1173,6 +1315,9 @@ fn sqlite_store_and_json_backup_round_trip() {
         ReviewRating::Good,
     );
     adaptive.confusable_queue.push(kanji_core::ItemId::new(99));
+    adaptive.record_conjugation_form_outcome("te_form", false);
+    adaptive.record_conjugation_form_outcome("te_form", false);
+    adaptive.record_conjugation_form_outcome("keigo", false);
     store.save_adaptive_profile(&adaptive).unwrap();
 
     let card = CardProgress {
@@ -1200,6 +1345,8 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(parsed.plan.as_ref().unwrap().target_level, JlptLevel::N3);
     assert_eq!(parsed.adaptive_profile.total_practice_ms, 1800);
     assert_eq!(parsed.adaptive_profile.confusable_queue, vec![kanji_core::ItemId::new(99)]);
+    assert_eq!(parsed.adaptive_profile.conjugation_weakness.get("te_form").copied(), Some(2));
+    assert_eq!(parsed.adaptive_profile.conjugation_weakness.get("keigo").copied(), Some(1));
     assert_eq!(parsed.review_logs[0].duration_ms, 3450);
 
     // Reject corrupted stability.
@@ -1218,5 +1365,7 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(store2.load_plan().unwrap().unwrap().target_level, JlptLevel::N3);
     assert_eq!(store2.load_adaptive_profile().unwrap().total_practice_ms, 1800);
     assert_eq!(store2.load_adaptive_profile().unwrap().confusable_queue, vec![kanji_core::ItemId::new(99)]);
+    assert_eq!(store2.load_adaptive_profile().unwrap().conjugation_weakness.get("te_form").copied(), Some(2));
+    assert_eq!(store2.load_adaptive_profile().unwrap().conjugation_weakness.get("keigo").copied(), Some(1));
     assert_eq!(store2.load_review_logs(10).unwrap()[0].duration_ms, 3450);
 }

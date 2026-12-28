@@ -39,6 +39,9 @@ pub struct AdaptiveProfile {
     /// Recently missed items' unlocked & learned confusable twins queued for discrimination drills.
     #[serde(default)]
     pub confusable_queue: Vec<ItemId>,
+    /// Per-conjugation-form (and transitivity/keigo mode) miss counters capped in `[0, 10]`.
+    #[serde(default)]
+    pub conjugation_weakness: BTreeMap<String, u32>,
 }
 
 impl AdaptiveProfile {
@@ -75,6 +78,27 @@ impl AdaptiveProfile {
     /// Removes `item_id` from the lookalike reinforcement queue once answered cleanly.
     pub fn clear_confusable_item(&mut self, item_id: ItemId) {
         self.confusable_queue.retain(|&id| id != item_id);
+    }
+
+    /// Updates per-form weakness memory after a conjugation, transitivity, or keigo attempt.
+    /// Misses increment up to `10`; clean answers decay by `1` and prune at `0`.
+    pub fn record_conjugation_form_outcome(&mut self, form_code: &str, correct: bool) {
+        if form_code.is_empty() {
+            return;
+        }
+        if !correct {
+            let v = self
+                .conjugation_weakness
+                .entry(form_code.to_string())
+                .or_insert(0);
+            *v = (*v).saturating_add(1).min(10);
+        } else if let Some(v) = self.conjugation_weakness.get_mut(form_code) {
+            if *v <= 1 {
+                self.conjugation_weakness.remove(form_code);
+            } else {
+                *v -= 1;
+            }
+        }
     }
 
     fn key(stage: CurriculumStage, track: SkillTrack) -> String {

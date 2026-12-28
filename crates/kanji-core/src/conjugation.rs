@@ -1,10 +1,12 @@
-//! Pure-Rust deterministic Japanese verb and adjective conjugation engine.
-//! Supports JLPT N5-N2 godan, ichidan, irregular (`する`/`来る`/`行く`/`ある`),
-//! い-adjective (`いい` included), and な-adjective drills with zero external dependencies.
+//! Pure-Rust deterministic Japanese conjugation, transitivity-pair, and keigo drill engine.
+//! Supports JLPT N5-N1 godan, ichidan, irregular (`する`/`来る`/`行く`/`ある`),
+//! い-adjective (`いい` included), and な-adjective inflections, transitive/intransitive
+//! verb pairs (`自動詞・他動詞`), and honorific/humble (`尊敬語・謙譲語`) drills.
 
 use crate::model::{CurriculumStage, JlptLevel};
 use crate::romaji::reading_matches;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WordClass {
@@ -40,16 +42,21 @@ impl WordClass {
 pub enum ConjugationForm {
     // N5
     Polite,
+    PolitePast,
     Negative,
+    NegativePast,
     Past,
     TeForm,
     PoliteNegative,
+    PoliteNegativePast,
     // N4
     Potential,
     Volitional,
     ConditionalBa,
     ConditionalTara,
     Imperative,
+    Desiderative,
+    TeNegative,
     // N3
     Passive,
     Causative,
@@ -58,34 +65,67 @@ pub enum ConjugationForm {
 }
 
 impl ConjugationForm {
-    pub const ALL: [ConjugationForm; 13] = [
+    pub const ALL: [ConjugationForm; 18] = [
         ConjugationForm::Polite,
+        ConjugationForm::PolitePast,
         ConjugationForm::Negative,
+        ConjugationForm::NegativePast,
         ConjugationForm::Past,
         ConjugationForm::TeForm,
         ConjugationForm::PoliteNegative,
+        ConjugationForm::PoliteNegativePast,
         ConjugationForm::Potential,
         ConjugationForm::Volitional,
         ConjugationForm::ConditionalBa,
         ConjugationForm::ConditionalTara,
         ConjugationForm::Imperative,
+        ConjugationForm::Desiderative,
+        ConjugationForm::TeNegative,
         ConjugationForm::Passive,
         ConjugationForm::Causative,
         ConjugationForm::CausativePassive,
     ];
 
+    pub fn code(self) -> &'static str {
+        match self {
+            ConjugationForm::Polite => "polite",
+            ConjugationForm::PolitePast => "polite_past",
+            ConjugationForm::Negative => "negative",
+            ConjugationForm::NegativePast => "negative_past",
+            ConjugationForm::Past => "past",
+            ConjugationForm::TeForm => "te_form",
+            ConjugationForm::PoliteNegative => "polite_negative",
+            ConjugationForm::PoliteNegativePast => "polite_negative_past",
+            ConjugationForm::Potential => "potential",
+            ConjugationForm::Volitional => "volitional",
+            ConjugationForm::ConditionalBa => "conditional_ba",
+            ConjugationForm::ConditionalTara => "conditional_tara",
+            ConjugationForm::Imperative => "imperative",
+            ConjugationForm::Desiderative => "desiderative",
+            ConjugationForm::TeNegative => "te_negative",
+            ConjugationForm::Passive => "passive",
+            ConjugationForm::Causative => "causative",
+            ConjugationForm::CausativePassive => "causative_passive",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             ConjugationForm::Polite => "Polite (ます)",
+            ConjugationForm::PolitePast => "Polite past",
             ConjugationForm::Negative => "Plain negative",
+            ConjugationForm::NegativePast => "Plain negative past",
             ConjugationForm::Past => "Plain past",
             ConjugationForm::TeForm => "Te-form",
             ConjugationForm::PoliteNegative => "Polite negative",
+            ConjugationForm::PoliteNegativePast => "Polite negative past",
             ConjugationForm::Potential => "Potential",
             ConjugationForm::Volitional => "Volitional",
             ConjugationForm::ConditionalBa => "Conditional (ば)",
             ConjugationForm::ConditionalTara => "Conditional (たら)",
             ConjugationForm::Imperative => "Imperative",
+            ConjugationForm::Desiderative => "Desiderative (want to)",
+            ConjugationForm::TeNegative => "Negative te-form",
             ConjugationForm::Passive => "Passive",
             ConjugationForm::Causative => "Causative",
             ConjugationForm::CausativePassive => "Causative-passive",
@@ -95,15 +135,20 @@ impl ConjugationForm {
     pub fn jp_hint(self) -> &'static str {
         match self {
             ConjugationForm::Polite => "〜ます / 〜です",
+            ConjugationForm::PolitePast => "〜ました / 〜でした",
             ConjugationForm::Negative => "〜ない",
+            ConjugationForm::NegativePast => "〜なかった / 〜くなかった",
             ConjugationForm::Past => "〜た / 〜かった / 〜だった",
             ConjugationForm::TeForm => "〜て / 〜くて / 〜で",
             ConjugationForm::PoliteNegative => "〜ません / 〜くないです",
+            ConjugationForm::PoliteNegativePast => "〜ませんでした / 〜くなかったです",
             ConjugationForm::Potential => "can do",
             ConjugationForm::Volitional => "let's",
             ConjugationForm::ConditionalBa => "if (〜ば / 〜なら)",
             ConjugationForm::ConditionalTara => "if / when (〜たら)",
             ConjugationForm::Imperative => "command",
+            ConjugationForm::Desiderative => "〜たい (want to)",
+            ConjugationForm::TeNegative => "〜ないで (without doing)",
             ConjugationForm::Passive => "be done",
             ConjugationForm::Causative => "make / let",
             ConjugationForm::CausativePassive => "be made to",
@@ -113,15 +158,20 @@ impl ConjugationForm {
     pub fn min_level(self) -> JlptLevel {
         match self {
             ConjugationForm::Polite
+            | ConjugationForm::PolitePast
             | ConjugationForm::Negative
+            | ConjugationForm::NegativePast
             | ConjugationForm::Past
             | ConjugationForm::TeForm
-            | ConjugationForm::PoliteNegative => JlptLevel::N5,
+            | ConjugationForm::PoliteNegative
+            | ConjugationForm::PoliteNegativePast => JlptLevel::N5,
             ConjugationForm::Potential
             | ConjugationForm::Volitional
             | ConjugationForm::ConditionalBa
             | ConjugationForm::ConditionalTara
-            | ConjugationForm::Imperative => JlptLevel::N4,
+            | ConjugationForm::Imperative
+            | ConjugationForm::Desiderative
+            | ConjugationForm::TeNegative => JlptLevel::N4,
             ConjugationForm::Passive | ConjugationForm::Causative => JlptLevel::N3,
             ConjugationForm::CausativePassive => JlptLevel::N2,
         }
@@ -134,10 +184,13 @@ impl ConjugationForm {
             matches!(
                 self,
                 ConjugationForm::Polite
+                    | ConjugationForm::PolitePast
                     | ConjugationForm::Negative
+                    | ConjugationForm::NegativePast
                     | ConjugationForm::Past
                     | ConjugationForm::TeForm
                     | ConjugationForm::PoliteNegative
+                    | ConjugationForm::PoliteNegativePast
                     | ConjugationForm::ConditionalBa
                     | ConjugationForm::ConditionalTara
             )
@@ -182,10 +235,10 @@ const fn lex(
     }
 }
 
-/// Originally curated JLPT N5-N2 verb & adjective bank covering every godan row,
+/// Originally curated JLPT N5-N1 verb & adjective bank covering every godan row,
 /// irregular verbs, ichidan verbs, い-adjectives (incl. いい), and な-adjectives.
 pub const LEXEME_BANK: &[Lexeme] = &[
-    // N5 (26)
+    // N5 (36)
     lex(JlptLevel::N5, "買う", "かう", "to buy", WordClass::Godan),
     lex(JlptLevel::N5, "書く", "かく", "to write", WordClass::Godan),
     lex(JlptLevel::N5, "泳ぐ", "およぐ", "to swim", WordClass::Godan),
@@ -198,10 +251,18 @@ pub const LEXEME_BANK: &[Lexeme] = &[
     lex(JlptLevel::N5, "行く", "いく", "to go", WordClass::Godan),
     lex(JlptLevel::N5, "ある", "ある", "to exist (inanimate)", WordClass::Godan),
     lex(JlptLevel::N5, "帰る", "かえる", "to return home", WordClass::Godan),
+    lex(JlptLevel::N5, "会う", "あう", "to meet", WordClass::Godan),
+    lex(JlptLevel::N5, "聞く", "きく", "to listen / ask", WordClass::Godan),
+    lex(JlptLevel::N5, "読む", "よむ", "to read", WordClass::Godan),
+    lex(JlptLevel::N5, "立つ", "たつ", "to stand", WordClass::Godan),
+    lex(JlptLevel::N5, "出す", "だす", "to take out / submit", WordClass::Godan),
     lex(JlptLevel::N5, "食べる", "たべる", "to eat", WordClass::Ichidan),
     lex(JlptLevel::N5, "見る", "みる", "to see / watch", WordClass::Ichidan),
     lex(JlptLevel::N5, "起きる", "おきる", "to wake up", WordClass::Ichidan),
     lex(JlptLevel::N5, "寝る", "ねる", "to sleep", WordClass::Ichidan),
+    lex(JlptLevel::N5, "開ける", "あける", "to open (something)", WordClass::Ichidan),
+    lex(JlptLevel::N5, "閉める", "しめる", "to close (something)", WordClass::Ichidan),
+    lex(JlptLevel::N5, "借りる", "かりる", "to borrow", WordClass::Ichidan),
     lex(JlptLevel::N5, "する", "する", "to do", WordClass::Suru),
     lex(JlptLevel::N5, "勉強する", "べんきょうする", "to study", WordClass::Suru),
     lex(JlptLevel::N5, "来る", "くる", "to come", WordClass::Kuru),
@@ -209,10 +270,12 @@ pub const LEXEME_BANK: &[Lexeme] = &[
     lex(JlptLevel::N5, "高い", "たかい", "high / expensive", WordClass::IAdj),
     lex(JlptLevel::N5, "新しい", "あたらしい", "new", WordClass::IAdj),
     lex(JlptLevel::N5, "暑い", "あつい", "hot (weather)", WordClass::IAdj),
+    lex(JlptLevel::N5, "大きい", "おおきい", "big / large", WordClass::IAdj),
     lex(JlptLevel::N5, "静か", "しずか", "quiet", WordClass::NaAdj),
     lex(JlptLevel::N5, "元気", "げんき", "healthy / energetic", WordClass::NaAdj),
     lex(JlptLevel::N5, "便利", "べんり", "convenient", WordClass::NaAdj),
-    // N4 (19)
+    lex(JlptLevel::N5, "好き", "すき", "liked / fond of", WordClass::NaAdj),
+    // N4 (32)
     lex(JlptLevel::N4, "走る", "はしる", "to run", WordClass::Godan),
     lex(JlptLevel::N4, "切る", "きる", "to cut", WordClass::Godan),
     lex(JlptLevel::N4, "知る", "しる", "to know", WordClass::Godan),
@@ -221,43 +284,97 @@ pub const LEXEME_BANK: &[Lexeme] = &[
     lex(JlptLevel::N4, "呼ぶ", "よぶ", "to call", WordClass::Godan),
     lex(JlptLevel::N4, "選ぶ", "えらぶ", "to choose", WordClass::Godan),
     lex(JlptLevel::N4, "落とす", "おとす", "to drop", WordClass::Godan),
+    lex(JlptLevel::N4, "探す", "さがす", "to search for", WordClass::Godan),
+    lex(JlptLevel::N4, "運ぶ", "はこぶ", "to carry / transport", WordClass::Godan),
+    lex(JlptLevel::N4, "笑う", "わらう", "to laugh / smile", WordClass::Godan),
+    lex(JlptLevel::N4, "勝つ", "かつ", "to win", WordClass::Godan),
     lex(JlptLevel::N4, "覚える", "おぼえる", "to memorize", WordClass::Ichidan),
     lex(JlptLevel::N4, "教える", "おしえる", "to teach", WordClass::Ichidan),
     lex(JlptLevel::N4, "決める", "きめる", "to decide", WordClass::Ichidan),
     lex(JlptLevel::N4, "続ける", "つづける", "to continue", WordClass::Ichidan),
+    lex(JlptLevel::N4, "調べる", "しらべる", "to investigate / look up", WordClass::Ichidan),
+    lex(JlptLevel::N4, "捨てる", "すてる", "to throw away", WordClass::Ichidan),
+    lex(JlptLevel::N4, "迎える", "むかえる", "to welcome / pick up", WordClass::Ichidan),
+    lex(JlptLevel::N4, "建てる", "たてる", "to build", WordClass::Ichidan),
     lex(JlptLevel::N4, "準備する", "じゅんびする", "to prepare", WordClass::Suru),
+    lex(JlptLevel::N4, "案内する", "あんないする", "to guide", WordClass::Suru),
+    lex(JlptLevel::N4, "説明する", "せつめいする", "to explain", WordClass::Suru),
     lex(JlptLevel::N4, "難しい", "むずかしい", "difficult", WordClass::IAdj),
     lex(JlptLevel::N4, "優しい", "やさしい", "kind / gentle", WordClass::IAdj),
     lex(JlptLevel::N4, "忙しい", "いそがしい", "busy", WordClass::IAdj),
+    lex(JlptLevel::N4, "嬉しい", "うれしい", "happy / glad", WordClass::IAdj),
+    lex(JlptLevel::N4, "怖い", "こわい", "scary / afraid", WordClass::IAdj),
     lex(JlptLevel::N4, "親切", "しんせつ", "kind", WordClass::NaAdj),
     lex(JlptLevel::N4, "大切", "たいせつ", "important", WordClass::NaAdj),
     lex(JlptLevel::N4, "有名", "ゆうめい", "famous", WordClass::NaAdj),
-    // N3 (13)
+    lex(JlptLevel::N4, "丁寧", "ていねい", "polite / careful", WordClass::NaAdj),
+    // N3 (27)
     lex(JlptLevel::N3, "届く", "とどく", "to reach / arrive", WordClass::Godan),
     lex(JlptLevel::N3, "移る", "うつる", "to move / shift", WordClass::Godan),
     lex(JlptLevel::N3, "直す", "なおす", "to fix / repair", WordClass::Godan),
     lex(JlptLevel::N3, "払う", "はらう", "to pay", WordClass::Godan),
     lex(JlptLevel::N3, "守る", "まもる", "to protect / obey", WordClass::Godan),
     lex(JlptLevel::N3, "働く", "はたらく", "to work", WordClass::Godan),
+    lex(JlptLevel::N3, "通う", "かよう", "to commute / attend", WordClass::Godan),
+    lex(JlptLevel::N3, "残す", "のこす", "to leave behind", WordClass::Godan),
+    lex(JlptLevel::N3, "防ぐ", "ふせぐ", "to prevent / defend", WordClass::Godan),
+    lex(JlptLevel::N3, "結ぶ", "むすぶ", "to tie / conclude", WordClass::Godan),
+    lex(JlptLevel::N3, "育つ", "そだつ", "to grow up", WordClass::Godan),
     lex(JlptLevel::N3, "比べる", "くらべる", "to compare", WordClass::Ichidan),
     lex(JlptLevel::N3, "信じる", "しんじる", "to believe", WordClass::Ichidan),
     lex(JlptLevel::N3, "増える", "ふえる", "to increase", WordClass::Ichidan),
+    lex(JlptLevel::N3, "認める", "みとめる", "to recognize / admit", WordClass::Ichidan),
+    lex(JlptLevel::N3, "避ける", "さける", "to avoid", WordClass::Ichidan),
+    lex(JlptLevel::N3, "伝える", "つたえる", "to convey / tell", WordClass::Ichidan),
+    lex(JlptLevel::N3, "求める", "もとめる", "to seek / demand", WordClass::Ichidan),
     lex(JlptLevel::N3, "確認する", "かくにんする", "to confirm", WordClass::Suru),
+    lex(JlptLevel::N3, "相談する", "そうだんする", "to consult", WordClass::Suru),
+    lex(JlptLevel::N3, "賛成する", "さんせいする", "to agree / approve", WordClass::Suru),
     lex(JlptLevel::N3, "厳しい", "きびしい", "strict / severe", WordClass::IAdj),
+    lex(JlptLevel::N3, "悔しい", "くやしい", "frustrating / regrettable", WordClass::IAdj),
+    lex(JlptLevel::N3, "正しい", "ただしい", "correct / right", WordClass::IAdj),
     lex(JlptLevel::N3, "複雑", "ふくざつ", "complex", WordClass::NaAdj),
     lex(JlptLevel::N3, "必要", "ひつよう", "necessary", WordClass::NaAdj),
-    // N2 (11)
+    lex(JlptLevel::N3, "安全", "あんぜん", "safe", WordClass::NaAdj),
+    // N2 (25)
     lex(JlptLevel::N2, "補う", "おぎなう", "to supplement", WordClass::Godan),
     lex(JlptLevel::N2, "省く", "はぶく", "to omit", WordClass::Godan),
     lex(JlptLevel::N2, "担う", "になう", "to bear / carry", WordClass::Godan),
     lex(JlptLevel::N2, "削る", "けずる", "to shave / reduce", WordClass::Godan),
     lex(JlptLevel::N2, "示す", "しめす", "to show / indicate", WordClass::Godan),
+    lex(JlptLevel::N2, "扱う", "あつかう", "to handle / treat", WordClass::Godan),
+    lex(JlptLevel::N2, "導く", "みちびく", "to guide / lead", WordClass::Godan),
+    lex(JlptLevel::N2, "促す", "うながす", "to urge / prompt", WordClass::Godan),
+    lex(JlptLevel::N2, "保つ", "たもつ", "to maintain / keep", WordClass::Godan),
+    lex(JlptLevel::N2, "臨む", "のぞむ", "to face / attend", WordClass::Godan),
+    lex(JlptLevel::N2, "及ぼす", "およぼす", "to exert / cause", WordClass::Godan),
     lex(JlptLevel::N2, "設ける", "もうける", "to establish", WordClass::Ichidan),
     lex(JlptLevel::N2, "捉える", "とらえる", "to grasp / capture", WordClass::Ichidan),
     lex(JlptLevel::N2, "応じる", "おうじる", "to respond", WordClass::Ichidan),
+    lex(JlptLevel::N2, "述べる", "のべる", "to state / express", WordClass::Ichidan),
+    lex(JlptLevel::N2, "掲げる", "かかげる", "to put up / advocate", WordClass::Ichidan),
+    lex(JlptLevel::N2, "改める", "あらためる", "to revise / reform", WordClass::Ichidan),
+    lex(JlptLevel::N2, "妨げる", "さまたげる", "to hinder / obstruct", WordClass::Ichidan),
     lex(JlptLevel::N2, "対応する", "たいおうする", "to handle / address", WordClass::Suru),
+    lex(JlptLevel::N2, "把握する", "はあくする", "to grasp / comprehend", WordClass::Suru),
+    lex(JlptLevel::N2, "検討する", "けんとうする", "to examine / review", WordClass::Suru),
+    lex(JlptLevel::N2, "乏しい", "とぼしい", "scarce / lacking", WordClass::IAdj),
     lex(JlptLevel::N2, "明確", "めいかく", "clear / explicit", WordClass::NaAdj),
     lex(JlptLevel::N2, "適切", "てきせつ", "appropriate", WordClass::NaAdj),
+    lex(JlptLevel::N2, "慎重", "しんちょう", "cautious / prudent", WordClass::NaAdj),
+    // N1 (12)
+    lex(JlptLevel::N1, "貫く", "つらぬく", "to pierce / stay true to", WordClass::Godan),
+    lex(JlptLevel::N1, "償う", "つぐなう", "to compensate / atone", WordClass::Godan),
+    lex(JlptLevel::N1, "募る", "つのる", "to grow stronger / recruit", WordClass::Godan),
+    lex(JlptLevel::N1, "覆す", "くつがえす", "to overturn", WordClass::Godan),
+    lex(JlptLevel::N1, "企てる", "くわだてる", "to plot / scheme", WordClass::Ichidan),
+    lex(JlptLevel::N1, "遂げる", "とげる", "to accomplish / achieve", WordClass::Ichidan),
+    lex(JlptLevel::N1, "省みる", "かえりみる", "to reflect on / look back", WordClass::Ichidan),
+    lex(JlptLevel::N1, "撤回する", "てっかいする", "to withdraw / retract", WordClass::Suru),
+    lex(JlptLevel::N1, "是正する", "ぜせいする", "to rectify / correct", WordClass::Suru),
+    lex(JlptLevel::N1, "著しい", "いちじるしい", "remarkable / marked", WordClass::IAdj),
+    lex(JlptLevel::N1, "潔い", "いさぎよい", "graceful / resolute", WordClass::IAdj),
+    lex(JlptLevel::N1, "顕著", "けんちょ", "conspicuous / notable", WordClass::NaAdj),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -364,12 +481,28 @@ fn conjugate_godan(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugation
                     rule_note: "Irregular negative: ある becomes ない.".into(),
                 });
             }
+            ConjugationForm::NegativePast => {
+                return Some(ConjugationResult {
+                    kanji: "なかった".into(),
+                    kana: "なかった".into(),
+                    alt_kana: None,
+                    rule_note: "Irregular negative past: ある becomes なかった.".into(),
+                });
+            }
             ConjugationForm::PoliteNegative => {
                 return Some(ConjugationResult {
                     kanji: "ありません".into(),
                     kana: "ありません".into(),
                     alt_kana: None,
                     rule_note: "Polite negative of ある is ありません.".into(),
+                });
+            }
+            ConjugationForm::PoliteNegativePast => {
+                return Some(ConjugationResult {
+                    kanji: "ありませんでした".into(),
+                    kana: "ありませんでした".into(),
+                    alt_kana: None,
+                    rule_note: "Polite negative past of ある is ありませんでした.".into(),
                 });
             }
             ConjugationForm::Potential => {
@@ -380,7 +513,11 @@ fn conjugate_godan(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugation
                     rule_note: "Inanimate ある uses ありえる / ありうる (can exist/happen).".into(),
                 });
             }
-            ConjugationForm::Passive | ConjugationForm::Causative | ConjugationForm::CausativePassive => {
+            ConjugationForm::Desiderative
+            | ConjugationForm::TeNegative
+            | ConjugationForm::Passive
+            | ConjugationForm::Causative
+            | ConjugationForm::CausativePassive => {
                 return None;
             }
             _ => {}
@@ -423,6 +560,11 @@ fn conjugate_godan(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugation
             None,
             format!("Godan {end_r} → {} + ます.", row.i),
         ),
+        ConjugationForm::PolitePast => (
+            format!("{}ました", row.i),
+            None,
+            format!("Godan {end_r} → {} + ました.", row.i),
+        ),
         ConjugationForm::Negative => (
             format!("{}ない", row.a),
             None,
@@ -430,6 +572,15 @@ fn conjugate_godan(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugation
                 "Godan う shifts to わ before ない.".into()
             } else {
                 format!("Godan {end_r} → {} + ない.", row.a)
+            },
+        ),
+        ConjugationForm::NegativePast => (
+            format!("{}なかった", row.a),
+            None,
+            if end_r == 'う' {
+                "Godan う shifts to わ before なかった.".into()
+            } else {
+                format!("Godan {end_r} → {} + なかった.", row.a)
             },
         ),
         ConjugationForm::Past => (
@@ -446,6 +597,11 @@ fn conjugate_godan(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugation
             format!("{}ません", row.i),
             None,
             format!("Godan {end_r} → {} + ません.", row.i),
+        ),
+        ConjugationForm::PoliteNegativePast => (
+            format!("{}ませんでした", row.i),
+            None,
+            format!("Godan {end_r} → {} + ませんでした.", row.i),
         ),
         ConjugationForm::Potential => (
             format!("{}る", row.e),
@@ -471,6 +627,20 @@ fn conjugate_godan(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugation
             row.e.to_string(),
             None,
             format!("Godan imperative shifts {end_r} → {}.", row.e),
+        ),
+        ConjugationForm::Desiderative => (
+            format!("{}たい", row.i),
+            None,
+            format!("Godan desiderative: {end_r} → {} + たい.", row.i),
+        ),
+        ConjugationForm::TeNegative => (
+            format!("{}ないで", row.a),
+            None,
+            if end_r == 'う' {
+                "Godan う shifts to わ before ないで.".into()
+            } else {
+                format!("Godan negative te-form: {end_r} → {} + ないで.", row.a)
+            },
         ),
         ConjugationForm::Passive => (
             format!("{}れる", row.a),
@@ -511,15 +681,20 @@ fn conjugate_ichidan(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugati
 
     let (suf, note) = match form {
         ConjugationForm::Polite => ("ます", "Ichidan: drop る, add ます."),
+        ConjugationForm::PolitePast => ("ました", "Ichidan: drop る, add ました."),
         ConjugationForm::Negative => ("ない", "Ichidan: drop る, add ない."),
+        ConjugationForm::NegativePast => ("なかった", "Ichidan: drop る, add なかった."),
         ConjugationForm::Past => ("た", "Ichidan: drop る, add た."),
         ConjugationForm::TeForm => ("て", "Ichidan: drop る, add て."),
         ConjugationForm::PoliteNegative => ("ません", "Ichidan: drop る, add ません."),
+        ConjugationForm::PoliteNegativePast => ("ませんでした", "Ichidan: drop る, add ませんでした."),
         ConjugationForm::Potential => ("られる", "Ichidan standard potential: drop る, add られる."),
         ConjugationForm::Volitional => ("よう", "Ichidan volitional: drop る, add よう."),
         ConjugationForm::ConditionalBa => ("れば", "Ichidan conditional: drop る, add れば."),
         ConjugationForm::ConditionalTara => ("たら", "Ichidan past conditional: drop る, add たら."),
         ConjugationForm::Imperative => ("ろ", "Ichidan imperative: drop る, add ろ."),
+        ConjugationForm::Desiderative => ("たい", "Ichidan desiderative: drop る, add たい."),
+        ConjugationForm::TeNegative => ("ないで", "Ichidan negative te-form: drop る, add ないで."),
         ConjugationForm::Passive => ("られる", "Ichidan passive: drop る, add られる."),
         ConjugationForm::Causative => ("させる", "Ichidan causative: drop る, add させる."),
         ConjugationForm::CausativePassive => ("させられる", "Ichidan causative-passive: drop る, add させられる."),
@@ -539,15 +714,20 @@ fn conjugate_suru(lexeme: &Lexeme, form: ConjugationForm) -> Option<ConjugationR
 
     let (suf, alt_suf, note) = match form {
         ConjugationForm::Polite => ("します", None, "Irregular: する → します."),
+        ConjugationForm::PolitePast => ("しました", None, "Irregular: する → しました."),
         ConjugationForm::Negative => ("しない", None, "Irregular: する → しない."),
+        ConjugationForm::NegativePast => ("しなかった", None, "Irregular: する → しなかった."),
         ConjugationForm::Past => ("した", None, "Irregular: する → した."),
         ConjugationForm::TeForm => ("して", None, "Irregular: する → して."),
         ConjugationForm::PoliteNegative => ("しません", None, "Irregular: する → しません."),
+        ConjugationForm::PoliteNegativePast => ("しませんでした", None, "Irregular: する → しませんでした."),
         ConjugationForm::Potential => ("できる", None, "Irregular: potential of する is できる."),
         ConjugationForm::Volitional => ("しよう", None, "Irregular: する → しよう."),
         ConjugationForm::ConditionalBa => ("すれば", None, "Irregular: する → すれば."),
         ConjugationForm::ConditionalTara => ("したら", None, "Irregular: する → したら."),
         ConjugationForm::Imperative => ("しろ", Some("せよ"), "Irregular: する → しろ (literary: せよ)."),
+        ConjugationForm::Desiderative => ("したい", None, "Irregular: する → したい."),
+        ConjugationForm::TeNegative => ("しないで", None, "Irregular: する → しないで."),
         ConjugationForm::Passive => ("される", None, "Irregular: する → される."),
         ConjugationForm::Causative => ("させる", None, "Irregular: する → させる."),
         ConjugationForm::CausativePassive => ("させられる", None, "Irregular: する → させられる."),
@@ -567,15 +747,20 @@ fn conjugate_kuru(lexeme: &Lexeme, form: ConjugationForm) -> Option<ConjugationR
 
     let (k_suf, r_suf, note) = match form {
         ConjugationForm::Polite => ("来ます", "きます", "Irregular: 来る → き-ます."),
+        ConjugationForm::PolitePast => ("来ました", "きました", "Irregular: 来る → き-ました."),
         ConjugationForm::Negative => ("来ない", "こない", "Irregular: 来る → こ-ない."),
+        ConjugationForm::NegativePast => ("来なかった", "こなかった", "Irregular: 来る → こ-なかった."),
         ConjugationForm::Past => ("来た", "きた", "Irregular: 来る → き-た."),
         ConjugationForm::TeForm => ("来て", "きて", "Irregular: 来る → き-て."),
         ConjugationForm::PoliteNegative => ("来ません", "きません", "Irregular: 来る → き-ません."),
+        ConjugationForm::PoliteNegativePast => ("来ませんでした", "きませんでした", "Irregular: 来る → き-ませんでした."),
         ConjugationForm::Potential => ("来られる", "こられる", "Irregular: 来る → こ-られる."),
         ConjugationForm::Volitional => ("来よう", "こよう", "Irregular: 来る → こ-よう."),
         ConjugationForm::ConditionalBa => ("来れば", "くれば", "Irregular: 来る → く-れば."),
         ConjugationForm::ConditionalTara => ("来たら", "きたら", "Irregular: 来る → き-たら."),
         ConjugationForm::Imperative => ("来い", "こい", "Irregular: 来る → こい."),
+        ConjugationForm::Desiderative => ("来たい", "きたい", "Irregular: 来る → き-たい."),
+        ConjugationForm::TeNegative => ("来ないで", "こないで", "Irregular: 来る → こ-ないで."),
         ConjugationForm::Passive => ("来られる", "こられる", "Irregular: 来る → こ-られる."),
         ConjugationForm::Causative => ("来させる", "こさせる", "Irregular: 来る → こ-させる."),
         ConjugationForm::CausativePassive => ("来させられる", "こさせられる", "Irregular: 来る → こ-させられる."),
@@ -593,10 +778,13 @@ fn conjugate_i_adj(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugation
     if lexeme.dict_kana == "いい" {
         let (kanji, kana, alt_kana, rule_note) = match form {
             ConjugationForm::Polite => ("いいです", "いいです", Some("よいです"), "いい stays いい before です (formal: よいです)."),
+            ConjugationForm::PolitePast => ("よかったです", "よかったです", None, "Irregular: いい inflects on stem よ- → よかったです."),
             ConjugationForm::Negative => ("よくない", "よくない", None, "Irregular: いい inflects on stem よ- → よくない."),
+            ConjugationForm::NegativePast => ("よくなかった", "よくなかった", None, "Irregular: いい inflects on stem よ- → よくなかった."),
             ConjugationForm::Past => ("よかった", "よかった", None, "Irregular: いい inflects on stem よ- → よかった."),
             ConjugationForm::TeForm => ("よくて", "よくて", None, "Irregular: いい inflects on stem よ- → よくて."),
             ConjugationForm::PoliteNegative => ("よくないです", "よくないです", Some("よくありません"), "Irregular stem よ- + くないです / くありません."),
+            ConjugationForm::PoliteNegativePast => ("よくなかったです", "よくなかったです", Some("よくありませんでした"), "Irregular stem よ- + くなかったです / くありませんでした."),
             ConjugationForm::ConditionalBa => ("よければ", "よければ", None, "Irregular: いい inflects on stem よ- → よければ."),
             ConjugationForm::ConditionalTara => ("よかったら", "よかったら", None, "Irregular: いい inflects on stem よ- → よかったら."),
             _ => return None,
@@ -614,13 +802,20 @@ fn conjugate_i_adj(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugation
 
     let (suf, alt_suf, note) = match form {
         ConjugationForm::Polite => ("いです", None, "い-adjective polite: add です."),
+        ConjugationForm::PolitePast => ("かったです", None, "い-adjective polite past: replace い with かったです."),
         ConjugationForm::Negative => ("くない", None, "い-adjective negative: replace い with くない."),
+        ConjugationForm::NegativePast => ("くなかった", None, "い-adjective negative past: replace い with くなかった."),
         ConjugationForm::Past => ("かった", None, "い-adjective past: replace い with かった."),
         ConjugationForm::TeForm => ("くて", None, "い-adjective te-form: replace い with くて."),
         ConjugationForm::PoliteNegative => (
             "くないです",
             Some("くありません"),
             "い-adjective polite negative: くないです or くありません.",
+        ),
+        ConjugationForm::PoliteNegativePast => (
+            "くなかったです",
+            Some("くありませんでした"),
+            "い-adjective polite negative past: くなかったです or くありませんでした.",
         ),
         ConjugationForm::ConditionalBa => ("ければ", None, "い-adjective conditional: replace い with ければ."),
         ConjugationForm::ConditionalTara => ("かったら", None, "い-adjective past conditional: replace い with かったら."),
@@ -641,13 +836,20 @@ fn conjugate_na_adj(lexeme: &Lexeme, form: ConjugationForm) -> Option<Conjugatio
 
     let (suf, alt_suf, note) = match form {
         ConjugationForm::Polite => ("です", None, "な-adjective polite: stem + です."),
+        ConjugationForm::PolitePast => ("でした", None, "な-adjective polite past: stem + でした."),
         ConjugationForm::Negative => ("じゃない", Some("ではない"), "な-adjective negative: じゃない (formal: ではない)."),
+        ConjugationForm::NegativePast => ("じゃなかった", Some("ではなかった"), "な-adjective negative past: じゃなかった (formal: ではなかった)."),
         ConjugationForm::Past => ("だった", None, "な-adjective past: stem + だった."),
         ConjugationForm::TeForm => ("で", None, "な-adjective te-form: stem + で."),
         ConjugationForm::PoliteNegative => (
             "じゃありません",
             Some("ではありません"),
             "な-adjective polite negative: じゃありません / ではありません.",
+        ),
+        ConjugationForm::PoliteNegativePast => (
+            "じゃありませんでした",
+            Some("ではありませんでした"),
+            "な-adjective polite negative past: じゃありませんでした / ではありませんでした.",
         ),
         ConjugationForm::ConditionalBa => ("なら", Some("であれば"), "な-adjective conditional: なら (formal: であれば)."),
         ConjugationForm::ConditionalTara => ("だったら", None, "な-adjective past conditional: stem + だったら."),
@@ -670,12 +872,14 @@ fn splitmix64(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Deterministically builds an offline conjugation drill scoped strictly up to `max_level`.
-/// Uses splitmix64 so it works identically on WASM, Android, iOS, and desktop with no OS entropy.
-pub fn build_conjugation_drill(
+/// Deterministically builds an offline conjugation drill scoped strictly up to `max_level`,
+/// repeating forms with recorded weakness `1 + w.min(4)` times before shuffling and deduplicating
+/// `(dict_kanji, form)` so weak forms surface more frequently without duplicate cards in one set.
+pub fn build_conjugation_drill_adaptive(
     max_level: JlptLevel,
     seed: u64,
     count: usize,
+    weakness: &BTreeMap<String, u32>,
 ) -> Vec<ConjugationPrompt> {
     let mut pool: Vec<(Lexeme, ConjugationForm, ConjugationResult)> = Vec::new();
     for &lexeme in LEXEME_BANK {
@@ -687,7 +891,10 @@ pub fn build_conjugation_drill(
                 continue;
             }
             if let Some(res) = conjugate(&lexeme, form) {
-                pool.push((lexeme, form, res));
+                let weight = 1 + weakness.get(form.code()).copied().unwrap_or(0).min(4) as usize;
+                for _ in 0..weight {
+                    pool.push((lexeme, form, res.clone()));
+                }
             }
         }
     }
@@ -702,9 +909,16 @@ pub fn build_conjugation_drill(
         pool.swap(i, j);
     }
 
-    pool.into_iter()
-        .take(count)
-        .map(|(lexeme, form, res)| ConjugationPrompt {
+    let mut seen: HashSet<(&'static str, ConjugationForm)> = HashSet::new();
+    let mut out = Vec::with_capacity(count);
+    for (lexeme, form, res) in pool {
+        if out.len() >= count {
+            break;
+        }
+        if !seen.insert((lexeme.dict_kanji, form)) {
+            continue;
+        }
+        out.push(ConjugationPrompt {
             level: lexeme.level,
             stage: lexeme.stage(),
             dict_kanji: lexeme.dict_kanji.to_string(),
@@ -716,6 +930,385 @@ pub fn build_conjugation_drill(
             expected_kana: res.kana,
             alt_kana: res.alt_kana,
             rule_note: res.rule_note,
+        });
+    }
+    out
+}
+
+/// Deterministically builds an offline conjugation drill scoped strictly up to `max_level`.
+/// Uses splitmix64 so it works identically on WASM, Android, iOS, and desktop with no OS entropy.
+pub fn build_conjugation_drill(
+    max_level: JlptLevel,
+    seed: u64,
+    count: usize,
+) -> Vec<ConjugationPrompt> {
+    build_conjugation_drill_adaptive(max_level, seed, count, &BTreeMap::new())
+}
+
+// ---------------------------------------------------------------------------
+// Transitive / Intransitive verb pair drills (自動詞・他動詞)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransitivityPair {
+    pub level: JlptLevel,
+    pub intransitive_kanji: &'static str,
+    pub intransitive_kana: &'static str,
+    pub intransitive_meaning: &'static str,
+    pub transitive_kanji: &'static str,
+    pub transitive_kana: &'static str,
+    pub transitive_meaning: &'static str,
+    pub cloze_jp: &'static str,
+    pub cloze_en: &'static str,
+    pub answer_is_transitive: bool,
+    pub note: &'static str,
+}
+
+impl TransitivityPair {
+    pub fn stage(self) -> CurriculumStage {
+        match self.level {
+            JlptLevel::N5 => CurriculumStage::N5Kanji,
+            JlptLevel::N4 => CurriculumStage::N4Kanji,
+            JlptLevel::N3 => CurriculumStage::N3Kanji,
+            JlptLevel::N2 => CurriculumStage::N2Kanji,
+            JlptLevel::N1 => CurriculumStage::N1Kanji,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+const fn tpair(
+    level: JlptLevel,
+    intransitive_kanji: &'static str,
+    intransitive_kana: &'static str,
+    intransitive_meaning: &'static str,
+    transitive_kanji: &'static str,
+    transitive_kana: &'static str,
+    transitive_meaning: &'static str,
+    cloze_jp: &'static str,
+    cloze_en: &'static str,
+    answer_is_transitive: bool,
+    note: &'static str,
+) -> TransitivityPair {
+    TransitivityPair {
+        level,
+        intransitive_kanji,
+        intransitive_kana,
+        intransitive_meaning,
+        transitive_kanji,
+        transitive_kana,
+        transitive_meaning,
+        cloze_jp,
+        cloze_en,
+        answer_is_transitive,
+        note,
+    }
+}
+
+/// 32 authentic JLPT N5-N2 intransitive/transitive (`自動詞・他動詞`) verb pairs.
+pub const TRANSITIVITY_PAIRS: &[TransitivityPair] = &[
+    // N5 (10)
+    tpair(JlptLevel::N5, "開く", "あく", "to open (by itself)", "開ける", "あける", "to open (something)", "毎朝八時に店を＿＿。", "Every morning, we open the shop at eight.", true, "Particle を marks the direct object → transitive 開ける."),
+    tpair(JlptLevel::N5, "閉まる", "しまる", "to close (by itself)", "閉める", "しめる", "to close (something)", "夜になると図書館が＿＿。", "When night comes, the library closes.", false, "Particle が marks the subject changing on its own → intransitive 閉まる."),
+    tpair(JlptLevel::N5, "入る", "はいる", "to go in", "入れる", "いれる", "to put in", "かばんに本を＿＿。", "I put a book into my bag.", true, "Particle を marks the item moved → transitive 入れる."),
+    tpair(JlptLevel::N5, "出る", "でる", "to come out / appear", "出す", "だす", "to take out / submit", "春になると花がたくさん＿＿。", "When spring comes, many flowers come out.", false, "Particle が marks what appears by itself → intransitive 出る."),
+    tpair(JlptLevel::N5, "始まる", "はじまる", "to begin", "始める", "はじめる", "to start (something)", "九時に会議が＿＿。", "The meeting begins at nine.", false, "Particle が marks the event starting → intransitive 始まる."),
+    tpair(JlptLevel::N5, "終わる", "おわる", "to end", "終える", "おえる", "to finish (something)", "今日中に仕事を＿＿。", "I will finish the work by the end of today.", true, "Particle を marks the task completed → transitive 終える."),
+    tpair(JlptLevel::N5, "消える", "きえる", "to go out / disappear", "消す", "けす", "to turn off / erase", "寝る前に電気を＿＿。", "I turn off the light before going to bed.", true, "Particle を marks the light turned off → transitive 消す."),
+    tpair(JlptLevel::N5, "点く", "つく", "to turn on (by itself)", "点ける", "つける", "to turn on (something)", "ボタンを押すと電気が＿＿。", "When you press the button, the light comes on.", false, "Particle が marks the light coming on → intransitive 点く."),
+    tpair(JlptLevel::N5, "並ぶ", "ならぶ", "to line up", "並べる", "ならべる", "to arrange / line up", "机の上に皿を＿＿。", "I arrange the plates on the table.", true, "Particle を marks the items arranged → transitive 並べる."),
+    tpair(JlptLevel::N5, "帰る", "かえる", "to return home", "返す", "かえす", "to return (something)", "図書館に借りた本を＿＿。", "I return the borrowed book to the library.", true, "Particle を marks the object given back → transitive 返す."),
+    // N4 (14)
+    tpair(JlptLevel::N4, "止まる", "とまる", "to come to a stop", "止める", "とめる", "to stop (something)", "赤い信号で車が＿＿。", "Cars stop at the red light.", false, "Particle が marks the vehicle stopping → intransitive 止まる."),
+    tpair(JlptLevel::N4, "決まる", "きまる", "to be decided", "決める", "きめる", "to decide (something)", "次の旅行の日程を＿＿。", "We will decide the schedule for the next trip.", true, "Particle を marks the decision made → transitive 決める."),
+    tpair(JlptLevel::N4, "集まる", "あつまる", "to gather", "集める", "あつめる", "to collect / gather", "広場に多くの人が＿＿。", "Many people gather in the plaza.", false, "Particle が marks the people gathering → intransitive 集まる."),
+    tpair(JlptLevel::N4, "見つかる", "みつかる", "to be found", "見つける", "みつける", "to find", "きっと鍵が＿＿。", "I am sure the key will turn up.", false, "Particle が marks what turns up → intransitive 見つかる."),
+    tpair(JlptLevel::N4, "変わる", "かわる", "to change", "変える", "かえる", "to change (something)", "季節が秋に＿＿。", "The season changes to autumn.", false, "Particle が marks what shifts naturally → intransitive 変わる."),
+    tpair(JlptLevel::N4, "折れる", "おれる", "to snap / break", "折る", "おる", "to break / fold", "強い風で枝が＿＿。", "Branches snap in the strong wind.", false, "Particle が marks the branch breaking → intransitive 折れる."),
+    tpair(JlptLevel::N4, "割れる", "われる", "to crack / shatter", "割る", "わる", "to crack / break", "うっかり卵を床に＿＿。", "I accidentally break an egg on the floor.", true, "Particle を marks the egg broken → transitive 割る."),
+    tpair(JlptLevel::N4, "壊れる", "こわれる", "to break down", "壊す", "こわす", "to break (something)", "乱暴に扱うと時計が＿＿。", "If you handle it roughly, the watch will break.", false, "Particle が marks the object breaking down → intransitive 壊れる."),
+    tpair(JlptLevel::N4, "落ちる", "おちる", "to fall", "落とす", "おとす", "to drop (something)", "ポケットから財布を＿＿。", "I drop my wallet from my pocket.", true, "Particle を marks the item dropped → transitive 落とす."),
+    tpair(JlptLevel::N4, "直る", "なおる", "to get fixed / heal", "直す", "なおす", "to fix / correct", "壊れた自転車を自分で＿＿。", "I fix the broken bicycle myself.", true, "Particle を marks the bicycle repaired → transitive 直す."),
+    tpair(JlptLevel::N4, "増える", "ふえる", "to increase", "増やす", "ふやす", "to increase (something)", "来月から生産量を＿＿。", "We will increase production starting next month.", true, "Particle を marks the amount raised → transitive 増やす."),
+    tpair(JlptLevel::N4, "減る", "へる", "to decrease", "減らす", "へらす", "to reduce", "人口が少しずつ＿＿。", "The population gradually decreases.", false, "Particle が marks what declines → intransitive 減る."),
+    tpair(JlptLevel::N4, "上がる", "あがる", "to rise", "上げる", "あげる", "to raise", "気温が徐々に＿＿。", "The temperature gradually rises.", false, "Particle が marks what rises → intransitive 上がる."),
+    tpair(JlptLevel::N4, "下がる", "さがる", "to go down", "下げる", "さげる", "to lower", "冷房の温度を少し＿＿。", "I lower the air-conditioner temperature a little.", true, "Particle を marks the setting lowered → transitive 下げる."),
+    // N3 (7)
+    tpair(JlptLevel::N3, "届く", "とどく", "to arrive / reach", "届ける", "とどける", "to deliver", "明日、荷物が家に＿＿。", "The package arrives at home tomorrow.", false, "Particle が marks the package arriving → intransitive 届く."),
+    tpair(JlptLevel::N3, "残る", "のこる", "to remain", "残す", "のこす", "to leave behind", "大切な記録をノートに＿＿。", "I keep important records in a notebook.", true, "Particle を marks what is kept/left → transitive 残す."),
+    tpair(JlptLevel::N3, "育つ", "そだつ", "to grow up", "育てる", "そだてる", "to raise / grow", "ベランダで野菜を＿＿。", "I grow vegetables on the balcony.", true, "Particle を marks what is cultivated → transitive 育てる."),
+    tpair(JlptLevel::N3, "伝わる", "つたわる", "to be conveyed / spread", "伝える", "つたえる", "to convey / tell", "正しい情報がすぐに＿＿。", "Accurate information spreads quickly.", false, "Particle が marks what spreads → intransitive 伝わる."),
+    tpair(JlptLevel::N3, "広がる", "ひろがる", "to spread / widen", "広げる", "ひろげる", "to spread out / expand", "机の上に地図を＿＿。", "I spread the map out on the desk.", true, "Particle を marks the map opened out → transitive 広げる."),
+    tpair(JlptLevel::N3, "助かる", "たすかる", "to be saved / helped", "助ける", "たすける", "to save / help", "困っている友達を＿＿。", "I help a friend in trouble.", true, "Particle を marks the person helped → transitive 助ける."),
+    tpair(JlptLevel::N3, "続く", "つづく", "to continue (on its own)", "続ける", "つづける", "to continue (something)", "来年も同じ研究を＿＿。", "I will continue the same research next year.", true, "Particle を marks the ongoing action → transitive 続ける."),
+    // N2 (1)
+    tpair(JlptLevel::N2, "改まる", "あらたまる", "to be revised / improved", "改める", "あらためる", "to revise / reform", "古い規則がようやく＿＿。", "The old rule is finally revised.", false, "Particle が marks what undergoes revision → intransitive 改まる."),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransitivityPrompt {
+    pub level: JlptLevel,
+    pub stage: CurriculumStage,
+    pub cloze_jp: String,
+    pub cloze_en: String,
+    pub options: [String; 2],
+    pub option_kana: [String; 2],
+    pub expected_index: usize,
+    pub expected_kanji: String,
+    pub expected_kana: String,
+    pub pair_summary: String,
+    pub note: String,
+}
+
+impl TransitivityPrompt {
+    pub fn matches_choice(&self, index: usize) -> bool {
+        index == self.expected_index
+    }
+}
+
+/// Deterministically builds an offline transitive/intransitive verb-pair drill up to `max_level`.
+pub fn build_transitivity_drill(
+    max_level: JlptLevel,
+    seed: u64,
+    count: usize,
+) -> Vec<TransitivityPrompt> {
+    let mut pool: Vec<TransitivityPair> = TRANSITIVITY_PAIRS
+        .iter()
+        .copied()
+        .filter(|p| p.level <= max_level)
+        .collect();
+    if pool.is_empty() || count == 0 {
+        return Vec::new();
+    }
+
+    let mut rng = seed.wrapping_add(0xC3C3_3C3C_5678_1234);
+    for i in (1..pool.len()).rev() {
+        let j = (splitmix64(&mut rng) as usize) % (i + 1);
+        pool.swap(i, j);
+    }
+
+    pool.into_iter()
+        .take(count)
+        .map(|p| {
+            let flip = (splitmix64(&mut rng) & 1) == 1;
+            let (options, option_kana, expected_index) = if flip {
+                (
+                    [p.transitive_kanji.to_string(), p.intransitive_kanji.to_string()],
+                    [p.transitive_kana.to_string(), p.intransitive_kana.to_string()],
+                    usize::from(!p.answer_is_transitive),
+                )
+            } else {
+                (
+                    [p.intransitive_kanji.to_string(), p.transitive_kanji.to_string()],
+                    [p.intransitive_kana.to_string(), p.transitive_kana.to_string()],
+                    usize::from(p.answer_is_transitive),
+                )
+            };
+            let (expected_kanji, expected_kana) = if p.answer_is_transitive {
+                (p.transitive_kanji.to_string(), p.transitive_kana.to_string())
+            } else {
+                (p.intransitive_kanji.to_string(), p.intransitive_kana.to_string())
+            };
+            TransitivityPrompt {
+                level: p.level,
+                stage: p.stage(),
+                cloze_jp: p.cloze_jp.to_string(),
+                cloze_en: p.cloze_en.to_string(),
+                options,
+                option_kana,
+                expected_index,
+                expected_kanji,
+                expected_kana,
+                pair_summary: format!(
+                    "{} ({}) = {}  ·  {} ({}) = {}",
+                    p.intransitive_kanji,
+                    p.intransitive_kana,
+                    p.intransitive_meaning,
+                    p.transitive_kanji,
+                    p.transitive_kana,
+                    p.transitive_meaning
+                ),
+                note: p.note.to_string(),
+            }
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Keigo honorific / humble drills (尊敬語・謙譲語)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KeigoRegister {
+    Honorific,
+    Humble,
+}
+
+impl KeigoRegister {
+    pub fn label(self) -> &'static str {
+        match self {
+            KeigoRegister::Honorific => "Honorific (尊敬語)",
+            KeigoRegister::Humble => "Humble (謙譲語)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeigoEntry {
+    pub level: JlptLevel,
+    pub register: KeigoRegister,
+    pub base_kanji: &'static str,
+    pub base_kana: &'static str,
+    pub meaning: &'static str,
+    pub plain_kanji: &'static str,
+    pub plain_kana: &'static str,
+    pub polite_kanji: &'static str,
+    pub polite_kana: &'static str,
+    pub alt_forms: &'static [&'static str],
+    pub note: &'static str,
+}
+
+impl KeigoEntry {
+    pub fn stage(self) -> CurriculumStage {
+        match self.level {
+            JlptLevel::N5 => CurriculumStage::N5Kanji,
+            JlptLevel::N4 => CurriculumStage::N4Kanji,
+            JlptLevel::N3 => CurriculumStage::N3Kanji,
+            JlptLevel::N2 => CurriculumStage::N2Kanji,
+            JlptLevel::N1 => CurriculumStage::N1Kanji,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+const fn keigo(
+    level: JlptLevel,
+    register: KeigoRegister,
+    base_kanji: &'static str,
+    base_kana: &'static str,
+    meaning: &'static str,
+    plain_kanji: &'static str,
+    plain_kana: &'static str,
+    polite_kanji: &'static str,
+    polite_kana: &'static str,
+    alt_forms: &'static [&'static str],
+    note: &'static str,
+) -> KeigoEntry {
+    KeigoEntry {
+        level,
+        register,
+        base_kanji,
+        base_kana,
+        meaning,
+        plain_kanji,
+        plain_kana,
+        polite_kanji,
+        polite_kana,
+        alt_forms,
+        note,
+    }
+}
+
+/// 25 foundational honorific & humble verb equivalents across 18 core Japanese verbs.
+pub const KEIGO_BANK: &[KeigoEntry] = &[
+    keigo(JlptLevel::N4, KeigoRegister::Honorific, "行く", "いく", "to go", "いらっしゃる", "いらっしゃる", "いらっしゃいます", "いらっしゃいます", &["おいでになる", "おいでになります"], "Irregular honorific shared by 行く, 来る, and いる."),
+    keigo(JlptLevel::N4, KeigoRegister::Humble, "行く", "いく", "to go", "参る", "まいる", "参ります", "まいります", &["伺う", "うかがう", "伺います", "うかがいます"], "参る (go/come) or 伺う (visit someone's place)."),
+    keigo(JlptLevel::N4, KeigoRegister::Honorific, "来る", "くる", "to come", "いらっしゃる", "いらっしゃる", "いらっしゃいます", "いらっしゃいます", &["おいでになる", "お越しになる", "おこしになる"], "Irregular honorific shared by 来る, 行く, and いる."),
+    keigo(JlptLevel::N4, KeigoRegister::Honorific, "いる", "いる", "to be (animate)", "いらっしゃる", "いらっしゃる", "いらっしゃいます", "いらっしゃいます", &["おられる", "おられます"], "Irregular honorific for animate existence."),
+    keigo(JlptLevel::N4, KeigoRegister::Humble, "いる", "いる", "to be (animate)", "おる", "おる", "おります", "おります", &[], "Humble / formal equivalent of animate いる."),
+    keigo(JlptLevel::N4, KeigoRegister::Honorific, "食べる", "たべる", "to eat", "召し上がる", "めしあがる", "召し上がります", "めしあがります", &[], "Irregular honorific shared by 食べる and 飲む."),
+    keigo(JlptLevel::N4, KeigoRegister::Humble, "食べる", "たべる", "to eat", "いただく", "いただく", "いただきます", "いただきます", &["頂く", "頂戴する", "ちょうだいする"], "Humble equivalent of 食べる, 飲む, and もらう."),
+    keigo(JlptLevel::N4, KeigoRegister::Honorific, "飲む", "のむ", "to drink", "召し上がる", "めしあがる", "召し上がります", "めしあがります", &[], "Irregular honorific shared by 飲む and 食べる."),
+    keigo(JlptLevel::N4, KeigoRegister::Honorific, "見る", "みる", "to see / look", "ご覧になる", "ごらんになる", "ご覧になります", "ごらんになります", &["ごらんになる", "ごらんになります"], "Irregular honorific for 見る."),
+    keigo(JlptLevel::N4, KeigoRegister::Humble, "見る", "みる", "to see / look", "拝見する", "はいけんする", "拝見します", "はいけんします", &[], "Humble verb for looking at someone else's work or item."),
+    keigo(JlptLevel::N4, KeigoRegister::Honorific, "言う", "いう", "to say", "おっしゃる", "おっしゃる", "おっしゃいます", "おっしゃいます", &[], "Irregular honorific; polite stem drops る → おっしゃいます."),
+    keigo(JlptLevel::N4, KeigoRegister::Humble, "言う", "いう", "to say", "申す", "もうす", "申します", "もうします", &["申し上げる", "もうしあげる", "申し上げます", "もうしあげます"], "申す (say / be named); 申し上げる when addressing a superior."),
+    keigo(JlptLevel::N4, KeigoRegister::Honorific, "する", "する", "to do", "なさる", "なさる", "なさいます", "なさいます", &[], "Irregular honorific; polite stem drops る → なさいます."),
+    keigo(JlptLevel::N4, KeigoRegister::Humble, "する", "する", "to do", "いたす", "いたす", "いたします", "いたします", &["致す", "致します"], "Humble equivalent of する."),
+    keigo(JlptLevel::N4, KeigoRegister::Honorific, "知る", "しる", "to know", "ご存じだ", "ごぞんじだ", "ご存じです", "ごぞんじです", &["ご存知だ", "ご存知です", "ご存じ", "ごぞんじ"], "Honorific phrase for knowing someone or something."),
+    keigo(JlptLevel::N4, KeigoRegister::Humble, "知る", "しる", "to know", "存じる", "ぞんじる", "存じます", "ぞんじます", &["存じ上げる", "ぞんじあげる", "存じ上げます", "ぞんじあげます"], "存じる (know a fact); 存じ上げる (know a person)."),
+    keigo(JlptLevel::N3, KeigoRegister::Humble, "聞く", "きく", "to ask / visit", "伺う", "うかがう", "伺います", "うかがいます", &["お聞きする", "おききする", "お聞きします", "おききします"], "Humble verb for asking a superior or visiting someone."),
+    keigo(JlptLevel::N3, KeigoRegister::Humble, "会う", "あう", "to meet", "お目にかかる", "おめにかかる", "お目にかかります", "おめにかかります", &["お会いする", "おあいする", "お会いします", "おあいします"], "Classic humble phrase for meeting someone respected."),
+    keigo(JlptLevel::N3, KeigoRegister::Honorific, "くれる", "くれる", "to give (to me)", "くださる", "くださる", "くださいます", "くださいます", &["下さる", "下さいます"], "Irregular honorific; polite stem drops る → くださいます."),
+    keigo(JlptLevel::N4, KeigoRegister::Humble, "もらう", "もらう", "to receive", "いただく", "いただく", "いただきます", "いただきます", &["頂く", "頂戴する", "ちょうだいする", "頂戴します", "ちょうだいします"], "Humble equivalent of もらう (receive from a superior)."),
+    keigo(JlptLevel::N3, KeigoRegister::Humble, "あげる", "あげる", "to give", "差し上げる", "さしあげる", "差し上げます", "さしあげます", &["さしあげる", "さしあげます"], "Humble verb for giving to someone respected."),
+    keigo(JlptLevel::N3, KeigoRegister::Honorific, "寝る", "ねる", "to sleep", "お休みになる", "おやすみになる", "お休みになります", "おやすみになります", &[], "Polite honorific for going to sleep or resting."),
+    keigo(JlptLevel::N2, KeigoRegister::Honorific, "着る", "きる", "to wear / put on", "お召しになる", "おめしになる", "お召しになります", "おめしになります", &[], "Honorific verb for wearing clothing."),
+    keigo(JlptLevel::N2, KeigoRegister::Humble, "借りる", "かりる", "to borrow", "拝借する", "はいしゃくする", "拝借します", "はいしゃくします", &["お借りする", "おかりする", "お借りします", "おかりします"], "Formal humble verb for borrowing something."),
+    keigo(JlptLevel::N3, KeigoRegister::Honorific, "座る", "すわる", "to sit down", "お掛けになる", "おかけになる", "お掛けになります", "おかけになります", &["おかけになる", "おかけになります"], "Honorific phrase for taking a seat."),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeigoPrompt {
+    pub level: JlptLevel,
+    pub stage: CurriculumStage,
+    pub register: KeigoRegister,
+    pub base_kanji: String,
+    pub base_kana: String,
+    pub meaning: String,
+    pub expected_plain_kanji: String,
+    pub expected_plain_kana: String,
+    pub expected_polite_kanji: String,
+    pub expected_polite_kana: String,
+    pub alt_forms: Vec<String>,
+    pub note: String,
+}
+
+impl KeigoPrompt {
+    pub fn matches_input(&self, input: &str) -> bool {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        trimmed == self.expected_plain_kanji
+            || trimmed == self.expected_polite_kanji
+            || reading_matches(trimmed, &self.expected_plain_kana)
+            || reading_matches(trimmed, &self.expected_polite_kana)
+            || self
+                .alt_forms
+                .iter()
+                .any(|alt| trimmed == alt || reading_matches(trimmed, alt))
+    }
+}
+
+/// Deterministically builds an offline keigo drill.
+/// Always includes N5/N4 core keigo basics even when `max_level == JlptLevel::N5`.
+pub fn build_keigo_drill(
+    max_level: JlptLevel,
+    seed: u64,
+    count: usize,
+) -> Vec<KeigoPrompt> {
+    let effective_max = max_level.max(JlptLevel::N4);
+    let mut pool: Vec<KeigoEntry> = KEIGO_BANK
+        .iter()
+        .copied()
+        .filter(|e| e.level <= effective_max)
+        .collect();
+    if pool.is_empty() || count == 0 {
+        return Vec::new();
+    }
+
+    let mut rng = seed.wrapping_add(0x7E7E_E7E7_9012_3456);
+    for i in (1..pool.len()).rev() {
+        let j = (splitmix64(&mut rng) as usize) % (i + 1);
+        pool.swap(i, j);
+    }
+
+    pool.into_iter()
+        .take(count)
+        .map(|e| KeigoPrompt {
+            level: e.level,
+            stage: e.stage(),
+            register: e.register,
+            base_kanji: e.base_kanji.to_string(),
+            base_kana: e.base_kana.to_string(),
+            meaning: e.meaning.to_string(),
+            expected_plain_kanji: e.plain_kanji.to_string(),
+            expected_plain_kana: e.plain_kana.to_string(),
+            expected_polite_kanji: e.polite_kanji.to_string(),
+            expected_polite_kana: e.polite_kana.to_string(),
+            alt_forms: e.alt_forms.iter().map(|s| (*s).to_string()).collect(),
+            note: e.note.to_string(),
         })
         .collect()
 }
