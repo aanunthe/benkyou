@@ -1941,6 +1941,79 @@ fn full_corpus_stress_and_legacy_backup_compat() {
 }
 
 #[test]
+fn hot_path_latency_regression_guard() {
+    use kanji_core::{
+        build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet,
+        summarize_all_levels, AdaptiveProfile, CardKey, CardProgress, FsrsMemory,
+        ProgressSnapshot, SkillTrack,
+    };
+    use std::time::Instant;
+
+    let (manifest, _) = load_all_items();
+    let now = Utc::now();
+    let mut snap = ProgressSnapshot::default();
+    let mut profile = AdaptiveProfile::default();
+
+    // Seed 2,800+ learned items across N5-N2 (retained through N3 so N2 is unlocked).
+    let mut learned_cards = 0usize;
+    for entry in &manifest.entries {
+        if entry.stage <= CurriculumStage::N3Kanji
+            || (entry.stage == CurriculumStage::N2Kanji && learned_cards < 3_500)
+        {
+            let stab = if entry.stage <= CurriculumStage::N3Kanji {
+                20.0
+            } else {
+                3.5
+            };
+            let due = if entry.id.raw().is_multiple_of(5) {
+                now - Duration::hours(2)
+            } else {
+                now + Duration::days(6)
+            };
+            let mk = |track: SkillTrack| CardProgress {
+                key: CardKey::new(entry.id, track),
+                learned_at: now - Duration::days(20),
+                fsrs_state: Some(FsrsMemory {
+                    stability: stab,
+                    difficulty: 5.0,
+                }),
+                due_at: due,
+                reps: 4,
+                lapses: u32::from(entry.id.raw().is_multiple_of(7)),
+                last_reviewed_at: Some(now - Duration::days(4)),
+            };
+            snap.cards.insert(CardKey::new(entry.id, entry.primary_track()), mk(entry.primary_track()));
+            learned_cards += 1;
+            if entry.has_writing_track() {
+                snap.cards.insert(CardKey::new(entry.id, SkillTrack::Writing), mk(SkillTrack::Writing));
+                learned_cards += 1;
+            }
+        }
+    }
+    assert!(learned_cards >= 2_800, "expected >=2800 seeded cards, got {learned_cards}");
+    profile.record_conjugation_form_outcome("te_form", false);
+    profile.record_reading_attempt(CurriculumStage::N3Kanji, 18_000, 90, true);
+
+    let t0 = Instant::now();
+    for _ in 0..5 {
+        let levels = summarize_all_levels(&manifest, &snap, now);
+        assert_eq!(levels.len(), 5);
+        assert!(levels[0].is_unlocked);
+        let adaptive = build_adaptive_session(&manifest, &snap, &profile, now, 30);
+        assert!(!adaptive.cards.is_empty());
+        let intensive = build_intensive_drill(&manifest, &snap, &profile, now, 25);
+        assert!(!intensive.cards.is_empty());
+        let gauntlet = build_weak_spot_gauntlet(&manifest, &snap, &profile, 20);
+        assert!(!gauntlet.cards.is_empty());
+    }
+    let elapsed_ms = t0.elapsed().as_millis();
+    assert!(
+        elapsed_ms < 5_000,
+        "O(N) hot-path regression detected: 5x full-corpus batch took {elapsed_ms}ms (budget 5000ms debug)"
+    );
+}
+
+#[test]
 fn year_long_fsrs_adaptive_simulation_and_convergence() {
     use kanji_core::{
         build_adaptive_session, AdaptiveProfile, BackupSnapshot, CardKey, CardProgress,
