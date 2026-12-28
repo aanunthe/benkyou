@@ -1,0 +1,889 @@
+/* Kaku (書く) — Japanese kanji renshūchō (practice notebook)
+   Cool cotton paper, aizumi indigo ink, teacher's shu grading red.
+   One continuous ruled sheet: zero card stacking, zero all-caps eyebrows,
+   zero decorative badges or unused buttons. */
+
+:root,
+[data-theme="light"] {
+  --sheet: #F8F9FA;
+  --sheet-raised: #FFFFFF;
+  --sheet-tint: #EEF2F6;
+  --rule: #D5DDE6;
+  --rule-strong: #AEB9C7;
+  --ink: #121821;
+  --ink-muted: #515F70;
+  --ink-quiet: #7B8898;
+  --indigo: #1E3A5F;
+  --indigo-soft: rgba(30, 58, 95, 0.09);
+  --shu: #B83227;
+  --shu-soft: rgba(184, 50, 39, 0.10);
+  --ok: #255E42;
+  --ok-soft: rgba(37, 94, 66, 0.09);
+  --warn: #8B5714;
+  --warn-soft: rgba(139, 87, 20, 0.10);
+  --shadow-pop: 0 8px 24px rgba(18, 24, 33, 0.10);
+}
+
+[data-theme="dark"] {
+  --sheet: #10141A;
+  --sheet-raised: #161C24;
+  --sheet-tint: #1B232E;
+  --rule: #252F3D;
+  --rule-strong: #39475A;
+  --ink: #E8EDF3;
+  --ink-muted: #9AA7B8;
+  --ink-quiet: #6D7B8E;
+  --indigo: #6E9ED6;
+  --indigo-soft: rgba(110, 158, 214, 0.14);
+  --shu: #E05B4F;
+  --shu-soft: rgba(224, 91, 79, 0.15);
+  --ok: #68B088;
+  --ok-soft: rgba(104, 176, 136, 0.13);
+  --warn: #D9A159;
+  --warn-soft: rgba(217, 161, 89, 0.13);
+  --shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+:root {
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--android-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-inset-bottom, 0px));
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-jp: "KleeOneJLPT", "Hiragino Kaku Gothic ProN", "Hiragino Mincho ProN", "Yu Gothic", "Noto Sans JP", sans-serif;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+button, input, textarea {
+  font-family: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+.jp {
+  font-family: var(--font-jp);
+  font-feature-settings: "jp04" 1;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Continuous notebook sheet */
+.sheet {
+  min-height: 100dvh;
+  max-width: 540px;
+  margin: 0 auto;
+  background: var(--sheet);
+  display: flex;
+  flex-direction: column;
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+}
+
+.sheet-body {
+  flex: 1;
+  padding: calc(20px + var(--safe-top)) 20px calc(80px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.sheet-body.focus {
+  padding-top: calc(14px + var(--safe-top));
+  padding-bottom: calc(28px + var(--safe-bottom));
+  gap: 20px;
+}
+
+/* Minimal focus-mode top bar (only inside Learn, Practice, Exam) */
+.focus-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.focus-progress {
+  flex: 1;
+  max-width: 180px;
+  height: 2px;
+  background: var(--rule);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.focus-progress-fill {
+  height: 100%;
+  background: var(--indigo);
+  transition: width 0.2s ease;
+}
+
+/* Bottom navigation: quiet text-only bar with crisp indigo top indicator */
+.bottom-nav {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 0;
+  width: 100%;
+  max-width: 540px;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--sheet);
+  border-top: 1px solid var(--rule);
+  padding: 0 8px var(--safe-bottom);
+}
+
+.nav-tab {
+  position: relative;
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-quiet);
+  padding: 15px 8px 14px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.nav-tab.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.nav-tab.active::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 24%;
+  right: 24%;
+  height: 2px;
+  background: var(--indigo);
+}
+
+/* Ruled notebook sections */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 20px;
+  border-top: 1px solid var(--rule);
+}
+
+.section:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.section-heading {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  margin: 0;
+}
+
+/* Typography */
+.page-title {
+  font-size: 1.45rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  margin: 0;
+}
+
+.readiness-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.readiness-figure {
+  font-size: 2.6rem;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
+  color: var(--ink);
+  margin: 0;
+}
+
+.readiness-level {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--indigo);
+  margin: 0;
+}
+
+.body-sm {
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.caption {
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.muted {
+  color: var(--ink-muted);
+}
+
+.quiet {
+  color: var(--ink-quiet);
+}
+
+/* Controls & buttons */
+.btn {
+  appearance: none;
+  border: 1px solid var(--rule-strong);
+  background: var(--sheet-raised);
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 600;
+  padding: 12px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.2;
+}
+
+.btn:active {
+  background: var(--sheet-tint);
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--indigo);
+  color: #FFFFFF;
+  border-color: var(--indigo);
+}
+
+[data-theme="dark"] .btn-primary {
+  color: #0D1218;
+}
+
+.btn-primary:active {
+  opacity: 0.88;
+  background: var(--indigo);
+}
+
+.btn-block {
+  width: 100%;
+}
+
+.btn-text {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.88rem;
+  font-weight: 500;
+  padding: 6px 2px;
+  cursor: pointer;
+}
+
+.btn-text:active {
+  color: var(--ink);
+}
+
+.btn-text.accent {
+  color: var(--indigo);
+  font-weight: 600;
+}
+
+.btn-text.danger {
+  color: var(--shu);
+}
+
+/* Segmented index tabs (N5-N1, Light/Dark, etc.) */
+.index-bar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--sheet-raised);
+}
+
+.index-bar.two-col {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.index-tab {
+  appearance: none;
+  border: none;
+  border-right: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 10px 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.index-tab:last-child {
+  border-right: none;
+}
+
+.index-tab.active {
+  background: var(--indigo);
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .index-tab.active {
+  color: #0D1218;
+}
+
+/* Hairline progress bar with teacher's shu 80% gate tick */
+.progress-track {
+  position: relative;
+  height: 6px;
+  background: var(--sheet-tint);
+  border-radius: 1px;
+  overflow: visible;
+}
+
+.progress-track.slim {
+  height: 4px;
+}
+
+.progress-fill-wrap {
+  position: absolute;
+  inset: 0;
+  border-radius: 1px;
+  overflow: hidden;
+  display: flex;
+}
+
+.seg-retained {
+  background: var(--indigo);
+  height: 100%;
+}
+
+.seg-learning {
+  background: var(--rule-strong);
+  height: 100%;
+}
+
+.gate-tick {
+  position: absolute;
+  left: 80%;
+  top: -3px;
+  bottom: -3px;
+  width: 1.5px;
+  background: var(--shu);
+  pointer-events: none;
+}
+
+.gate-caption {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: var(--ink-quiet);
+  margin-top: 6px;
+}
+
+.gate-mark {
+  color: var(--shu);
+  font-weight: 500;
+}
+
+/* Typographic ledger (replaces grey boxed SaaS metric cards) */
+.ledger {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+
+.ledger-cell {
+  padding: 14px 12px;
+  border-right: 1px solid var(--rule);
+}
+
+.ledger-cell:first-child {
+  padding-left: 0;
+}
+
+.ledger-cell:last-child {
+  border-right: none;
+  padding-right: 0;
+}
+
+.ledger-num {
+  font-size: 1.38rem;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.ledger-label {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  margin-top: 3px;
+}
+
+/* Stage rows & milestone list */
+.row-item {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.row-item:first-child {
+  padding-top: 2px;
+}
+
+.row-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.row-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.milestone-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--sheet-tint);
+  font-size: 0.88rem;
+}
+
+.milestone-row:last-child {
+  border-bottom: none;
+}
+
+.state-note {
+  font-size: 0.78rem;
+  color: var(--ink-quiet);
+  font-weight: 500;
+}
+
+/* Kanji masu drawing square (the single framed focal object) */
+.canvas-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.canvas-frame {
+  position: relative;
+  width: min(100%, 340px);
+  aspect-ratio: 1 / 1;
+  background: var(--sheet-raised);
+  border: 1.5px solid var(--rule-strong);
+  border-radius: 4px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.kanji-pad {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.canvas-meta {
+  width: min(100%, 340px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+.canvas-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.stroke-feedback {
+  width: min(100%, 340px);
+  min-height: 22px;
+  font-size: 0.86rem;
+  text-align: center;
+}
+
+.stroke-feedback.error {
+  color: var(--shu);
+  font-weight: 500;
+}
+
+.stroke-feedback.ok {
+  color: var(--ok);
+}
+
+/* Learn dictionary header */
+.dict-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.dict-glyph {
+  font-family: var(--font-jp);
+  font-size: 3.1rem;
+  line-height: 1.05;
+  font-weight: 500;
+  color: var(--ink);
+  min-width: 64px;
+  text-align: center;
+}
+
+.dict-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dict-meaning {
+  font-size: 1.08rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.dict-readings {
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Open-air contextual sentence reading */
+.sentence-block {
+  padding: 20px 4px;
+  line-height: 2.0;
+  font-size: 1.5rem;
+  text-align: center;
+  font-family: var(--font-jp);
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+
+.tok-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-jp);
+  font-size: inherit;
+  line-height: 1.35;
+  padding: 2px 2px;
+  margin: 0;
+  border-radius: 3px;
+  cursor: pointer;
+  border-bottom: 1px dotted transparent;
+}
+
+.tok-btn.glossed {
+  border-bottom-color: var(--rule-strong);
+}
+
+.tok-btn.selected {
+  background: var(--sheet-tint);
+}
+
+.tok-btn.target {
+  color: var(--indigo);
+  font-weight: 600;
+  background: var(--indigo-soft);
+  border-bottom: 2px solid var(--indigo);
+  padding: 2px 5px;
+}
+
+.word-popover {
+  background: var(--sheet-raised);
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  padding: 10px 14px;
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Inputs */
+.input,
+.textarea {
+  width: 100%;
+  background: var(--sheet-raised);
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  padding: 11px 12px;
+  font-size: 0.96rem;
+}
+
+.input.date-inline {
+  max-width: 175px;
+  padding: 8px 10px;
+  font-size: 0.88rem;
+}
+
+.textarea {
+  font-size: 0.82rem;
+  min-height: 128px;
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.choice-btn {
+  appearance: none;
+  border: 1px solid var(--rule-strong);
+  background: var(--sheet-raised);
+  color: var(--ink-muted);
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 0.86rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.choice-btn.active {
+  border-color: var(--indigo);
+  background: var(--indigo-soft);
+  color: var(--indigo);
+  font-weight: 600;
+}
+
+/* Genkō yōshi character grid */
+.char-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 6px;
+}
+
+.char-cell {
+  position: relative;
+  appearance: none;
+  background: var(--sheet-raised);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 9px 4px 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.char-cell:active {
+  background: var(--sheet-tint);
+}
+
+.char-cell.retained {
+  border-color: var(--rule-strong);
+  border-bottom: 2.5px solid var(--indigo);
+}
+
+.char-cell.learning {
+  border-bottom: 2px solid var(--rule-strong);
+}
+
+.char-cell .glyph {
+  font-family: var(--font-jp);
+  font-size: 1.4rem;
+  line-height: 1.2;
+}
+
+.char-cell .sub {
+  font-size: 0.64rem;
+  color: var(--ink-quiet);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Rating buttons */
+.rating-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.rating-btn {
+  appearance: none;
+  border: 1px solid var(--rule-strong);
+  background: var(--sheet-raised);
+  color: var(--ink);
+  border-radius: 6px;
+  padding: 11px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
+.rating-btn .interval {
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--ink-quiet);
+}
+
+.rating-btn.suggested {
+  border-color: var(--indigo);
+  background: var(--indigo-soft);
+}
+
+.rating-btn.again {
+  color: var(--shu);
+}
+
+.rating-btn.again.suggested {
+  border-color: var(--shu);
+  background: var(--shu-soft);
+}
+
+/* Inline notices */
+.notice {
+  border-left: 2.5px solid var(--rule-strong);
+  padding: 8px 12px;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+  background: var(--sheet-tint);
+  border-radius: 0 4px 4px 0;
+}
+
+.notice.ok {
+  border-left-color: var(--ok);
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.notice.warn {
+  border-left-color: var(--warn);
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.notice.error {
+  border-left-color: var(--shu);
+  color: var(--shu);
+  background: var(--shu-soft);
+}
+
+/* Layout helpers */
+.stack-xs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stack-md {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.two-btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.prompt-center {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.prompt-title {
+  font-size: 1.4rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.banner-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-progress-fill {
+    transition: none;
+  }
+}

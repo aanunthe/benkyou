@@ -1,0 +1,402 @@
+use crate::components::canvas::KanjiCanvas;
+use crate::components::sentence::ContextualSentenceView;
+use crate::state::{AppRoute, AppState};
+use chrono::Utc;
+use dioxus::prelude::*;
+use kanji_core::srs::format_interval_days;
+use kanji_core::{
+    evaluate_stroke, reading_matches, romaji_to_hiragana, CardKey, CardProgress, ItemId,
+    ReviewRating, SessionCardKind, SkillTrack, SrsEngine, WritingScaffold,
+};
+
+#[component]
+pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack)>) -> Element {
+    let mut completed_strokes = use_signal(|| 0usize);
+    let mut mistakes = use_signal(|| 0u32);
+    let mut feedback = use_signal(|| (String::new(), false));
+    let mut reject_req = use_signal(|| (0u32, Vec::<[f32; 2]>::new()));
+    let mut anim_one_req = use_signal(|| (0u32, 0usize));
+    let mut reading_input = use_signal(String::new);
+    let mut revealed = use_signal(|| false);
+    let mut check_status = use_signal(|| Option::<bool>::None);
+    let mut card_sig = use_signal(String::new);
+
+    let active_pair: Option<(ItemId, SkillTrack, usize, usize)> =
+        if let Some((id, track)) = single_item {
+            Some((id, track, 1, 1))
+        } else {
+            let idx = *state.session_index.read();
+            let sess = state.active_session.read().clone();
+            if let Some(s) = sess {
+                if let Some(card) = s.cards.get(idx).copied() {
+                    match card.kind {
+                        SessionCardKind::Learn => {
+                            state.route.set(AppRoute::Learn {
+                                item_id: card.item_id,
+                                in_session: true,
+                            });
+                            return rsx! {};
+                        }
+                        SessionCardKind::Review(track) => {
+                            Some((card.item_id, track, idx + 1, s.cards.len()))
+                        }
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+
+    let Some((item_id, track, cur_num, total_num)) = active_pair else {
+        return rsx! {
+            section { class: "section stack-md", style: "padding-top: 64px; text-align: center;",
+                div { class: "jp", lang: "ja", style: "font-size: 2.6rem; color: var(--indigo);", "完" }
+                h1 { class: "page-title", "Session complete" }
+                p { class: "body-sm muted", style: "margin: 0;",
+                    "All queued cards have been updated in your review schedule."
+                }
+                button {
+                    r#type: "button",
+                    class: "btn btn-primary btn-block",
+                    onclick: move |_| {
+                        state.active_session.set(None);
+                        state.route.set(AppRoute::Dashboard);
+                    },
+                    "Done"
+                }
+            }
+        };
+    };
+
+    if let Some(entry) = state
+        .manifest
+        .read()
+        .as_ref()
+        .and_then(|m| m.entry_by_id(item_id).cloned())
+    {
+        state.ensure_pack_async(entry.stage.level());
+    }
+
+    let sig = format!("{}:{}", item_id.raw(), track.code());
+    if *card_sig.read() != sig {
+        card_sig.set(sig.clone());
+        completed_strokes.set(0);
+        mistakes.set(0);
+        feedback.set((String::new(), false));
+        reading_input.set(String::new());
+        revealed.set(false);
+        check_status.set(None);
+    }
+
+    let Some(item) = state.item_by_id(item_id) else {
+        return rsx! {
+            section { class: "section",
+                p { class: "body-sm muted", style: "margin: 0;", "Loading item..." }
+            }
+        };
+    };
+
+    let now = Utc::now();
+    let retention = state
+        .plan
+        .read()
+        .as_ref()
+        .map(|p| p.desired_retention)
+        .unwrap_or(0.90);
+    let key = CardKey::new(item.id, track);
+    let card_prog = state
+        .snapshot
+        .read()
+        .cards
+        .get(&key)
+        .cloned()
+        .unwrap_or_else(|| CardProgress::newly_learned(key, now));
+    let intervals = SrsEngine::new(retention).preview_intervals(&card_prog, now);
+    let progress_pct = (cur_num as f32 / total_num.max(1) as f32) * 100.0;
+
+    let mut advance = move |rating: ReviewRating, mistake_count: u32| {
+        state.submit_review(item_id, track, rating, mistake_count);
+        if single_item.is_some() {
+            state.route.set(AppRoute::Dashboard);
+        } else {
+            let next_idx = *state.session_index.read() + 1;
+            let next_card = state
+                .active_session
+                .read()
+                .as_ref()
+                .and_then(|s| s.cards.get(next_idx).copied());
+            state.session_index.set(next_idx);
+            if let Some(nc) = next_card {
+                if nc.kind == SessionCardKind::Learn {
+                    state.route.set(AppRoute::Learn {
+                        item_id: nc.item_id,
+                        in_session: true,
+                    });
+                }
+            }
+        }
+    };
+
+    rsx! {
+        div { class: "stack-md",
+            div { class: "focus-bar",
+                button {
+                    r#type: "button",
+                    class: "btn-text",
+                    onclick: move |_| {
+                        state.active_session.set(None);
+                        state.route.set(AppRoute::Dashboard);
+                    },
+                    "Close"
+                }
+                if total_num > 1 {
+                    div { class: "focus-progress",
+                        div { class: "focus-progress-fill", style: "width: {progress_pct:.1}%;" }
+                    }
+                    span { class: "caption muted tabular", "{cur_num} / {total_num}" }
+                } else {
+                    span { class: "caption muted", "{track.label()}" }
+                }
+            }
+
+            if track == SkillTrack::Writing && item.has_writing_track() {
+                {
+                    let scaffold = WritingScaffold::from_progress(state.snapshot.read().cards.get(&key));
+                    let total_strokes = item.strokes.len();
+                    let done_count = *completed_strokes.read();
+                    let miss_count = *mistakes.read();
+                    let done = done_count >= total_strokes;
+                    let suggested = ReviewRating::from_writing_mistakes(miss_count);
+                    let strokes_clone = item.strokes.clone();
+                    let glyph_key = format!("prac-{}-{}", item.id.raw(), state.session_index.read());
+                    let kun_line = item.kunyomi.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
+                    let on_line = item.onyomi.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
+                    let readings_line = match (kun_line.is_empty(), on_line.is_empty()) {
+                        (false, false) => format!("{kun_line} / {on_line}"),
+                        (false, true) => kun_line,
+                        (true, false) => on_line,
+                        (true, true) => String::new(),
+                    };
+
+                    rsx! {
+                        div { class: "prompt-center",
+                            h1 { class: "prompt-title", "{item.primary_meaning()}" }
+                            if !readings_line.is_empty() {
+                                div { class: "jp muted", lang: "ja", "{readings_line}" }
+                            }
+                            div { class: "caption quiet", "{scaffold.label()}" }
+                        }
+
+                        div { class: "canvas-stage",
+                            KanjiCanvas {
+                                canvas_id: "practice-canvas".to_string(),
+                                glyph_key,
+                                strokes: item.strokes.clone(),
+                                completed_count: done_count,
+                                scaffold,
+                                theme: *state.theme.read(),
+                                animate_stroke_req: *anim_one_req.read(),
+                                reject_req: reject_req.read().clone(),
+                                on_stroke: move |pts: Vec<[f32; 2]>| {
+                                    let expected = *completed_strokes.read();
+                                    if expected >= strokes_clone.len() {
+                                        return;
+                                    }
+                                    let eval = evaluate_stroke(&pts, &strokes_clone, expected, scaffold);
+                                    if eval.accepted {
+                                        let next = expected + 1;
+                                        completed_strokes.set(next);
+                                        if next >= strokes_clone.len() {
+                                            feedback.set((String::new(), false));
+                                        } else {
+                                            feedback.set((format!("Stroke {} accepted.", expected + 1), false));
+                                        }
+                                    } else {
+                                        let m = *mistakes.read() + 1;
+                                        mistakes.set(m);
+                                        let msg = eval
+                                            .error
+                                            .map(|e| e.message())
+                                            .unwrap_or_else(|| "Off path. Try again.".into());
+                                        feedback.set((msg, true));
+                                        let n = reject_req.read().0 + 1;
+                                        reject_req.set((n, pts));
+                                        if m >= 2 {
+                                            let a = anim_one_req.read().0 + 1;
+                                            anim_one_req.set((a, expected));
+                                        }
+                                    }
+                                },
+                            }
+
+                            div { class: "canvas-meta tabular",
+                                span { "Stroke {done_count.min(total_strokes)} of {total_strokes}" }
+                                if miss_count > 0 {
+                                    span { style: "color: var(--shu);",
+                                        "{miss_count} miss"
+                                    }
+                                }
+                            }
+
+                            if !feedback.read().0.is_empty() {
+                                div {
+                                    class: if feedback.read().1 { "stroke-feedback error" } else { "stroke-feedback ok" },
+                                    "{feedback.read().0}"
+                                }
+                            }
+                        }
+
+                        if done {
+                            section { class: "section stack-sm",
+                                div { class: "row-line",
+                                    span { class: "jp", lang: "ja", style: "font-size: 1.5rem; font-weight: 500;", "{item.literal}" }
+                                    span { class: "caption quiet", "Suggested: {suggested.label()}" }
+                                }
+                                RatingButtons {
+                                    intervals,
+                                    suggested: Some(suggested),
+                                    on_rate: move |r| advance(r, *mistakes.read()),
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Contextual sentence reading recall
+                {
+                    let sentence = item.sentences.first().cloned();
+                    let expected_reading = sentence
+                        .as_ref()
+                        .map(|s| s.target_reading.clone())
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or_else(|| item.primary_reading());
+                    let preview_kana = romaji_to_hiragana(&reading_input.read());
+                    let exp_for_submit = expected_reading.clone();
+                    let is_rev = *revealed.read();
+                    let suggested = match *check_status.read() {
+                        Some(true) => ReviewRating::Good,
+                        Some(false) => ReviewRating::Again,
+                        None => ReviewRating::Good,
+                    };
+
+                    rsx! {
+                        div { class: "stack-md",
+                            p { class: "caption quiet", style: "margin: 0; text-align: center;",
+                                "Type the reading of the highlighted word."
+                            }
+                            if let Some(sent) = sentence.clone() {
+                                ContextualSentenceView {
+                                    sentence: sent,
+                                    reveal_target: is_rev,
+                                }
+                            } else {
+                                div { class: "sentence-block jp", lang: "ja", "{item.literal}" }
+                            }
+
+                            if !is_rev {
+                                form {
+                                    class: "stack-sm",
+                                    onsubmit: move |e| {
+                                        e.prevent_default();
+                                        let ok = reading_matches(&reading_input.read(), &exp_for_submit);
+                                        check_status.set(Some(ok));
+                                        revealed.set(true);
+                                    },
+                                    input {
+                                        class: "input jp",
+                                        placeholder: "Romaji or kana",
+                                        value: "{reading_input}",
+                                        oninput: move |e| reading_input.set(e.value()),
+                                    }
+                                    if !reading_input.read().is_empty() {
+                                        div { class: "caption muted jp", lang: "ja", "{preview_kana}" }
+                                    }
+                                    button { r#type: "submit", class: "btn btn-primary btn-block", "Check" }
+                                    button {
+                                        r#type: "button",
+                                        class: "btn-text",
+                                        style: "align-self: center;",
+                                        onclick: move |_| revealed.set(true),
+                                        "Reveal answer"
+                                    }
+                                }
+                            } else {
+                                if let Some(ok) = *check_status.read() {
+                                    div {
+                                        class: if ok { "notice ok" } else { "notice error" },
+                                        if ok {
+                                            "Correct: {expected_reading}"
+                                        } else {
+                                            "You entered {preview_kana}. Expected {expected_reading}."
+                                        }
+                                    }
+                                }
+                                div { class: "stack-xs",
+                                    div { class: "row-line",
+                                        strong { class: "jp", lang: "ja", style: "font-size: 1.35rem;",
+                                            "{expected_reading}"
+                                        }
+                                        span { class: "body-sm muted", "{item.primary_meaning()}" }
+                                    }
+                                    if let Some(sent) = sentence {
+                                        div { class: "body-sm muted", "{sent.en_text}" }
+                                    }
+                                    if let Some(note) = &item.confusable_notes {
+                                        div { class: "caption quiet", "{note}" }
+                                    }
+                                }
+                                RatingButtons {
+                                    intervals,
+                                    suggested: Some(suggested),
+                                    on_rate: move |r| {
+                                        let m = u32::from(matches!(*check_status.read(), Some(false)));
+                                        advance(r, m);
+                                    },
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Props, Clone, PartialEq)]
+struct RatingButtonsProps {
+    intervals: kanji_core::srs::IntervalPreview,
+    suggested: Option<ReviewRating>,
+    on_rate: EventHandler<ReviewRating>,
+}
+
+#[component]
+fn RatingButtons(props: RatingButtonsProps) -> Element {
+    rsx! {
+        div { class: "rating-grid",
+            for rating in [ReviewRating::Again, ReviewRating::Hard, ReviewRating::Good, ReviewRating::Easy] {
+                {
+                    let iv = format_interval_days(props.intervals.for_rating(rating));
+                    let is_sug = props.suggested == Some(rating);
+                    let cls = match (rating, is_sug) {
+                        (ReviewRating::Again, true) => "rating-btn again suggested",
+                        (ReviewRating::Again, false) => "rating-btn again",
+                        (_, true) => "rating-btn suggested",
+                        (_, false) => "rating-btn",
+                    };
+                    rsx! {
+                        button {
+                            key: "{rating.label()}",
+                            r#type: "button",
+                            class: cls,
+                            onclick: move |_| props.on_rate.call(rating),
+                            span { "{rating.label()}" }
+                            span { class: "interval tabular", "{iv}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

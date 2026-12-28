@@ -1,0 +1,14 @@
+[application]
+name = "kaku"
+asset_dir = "crates/kanji-app/assets"
+
+[web.app]
+title = "Kaku — JLPT Kanji & Kana"
+
+[bundle]
+identifier = "org.kanjipractice.kaku"
+publisher = "Kaku Open Source"
+icon = ["crates/kanji-app/assets/icons/icon-512.png"]
+copyright = "Copyright (c) 2026 Kaku Contributors"
+short_description = "Offline JLPT N5-N1 & Kana writing and contextual reading practice"
+long_description = "Pure-Rust, zero-AI, 100% offline Japanese handwriting and contextual sentence reading trainer for JLPT N5-N1 including Hiragana and Katakana."

@@ -1,0 +1,47 @@
+//! Core domain, stroke engine, SRS scheduler, certification planner,
+//! Mastery Exam, session builder, backup, and storage for Kaku.
+
+pub mod backup;
+pub mod exam;
+pub mod model;
+pub mod pack;
+pub mod planner;
+pub mod romaji;
+pub mod session;
+pub mod srs;
+pub mod storage;
+pub mod stroke;
+
+pub use backup::{BackupError, BackupSnapshot};
+pub use exam::{
+    ExamAttemptRecord, ExamGrade, ExamItemResult, MasteryExamItem, MasteryExamSession,
+};
+pub use model::{
+    ContextualSentence, CurriculumManifest, CurriculumStage, ItemId, ItemKind, JlptLevel,
+    LevelPack, ManifestEntry, QuantizedCubic, SentenceToken, SkillTrack, StrokeData, StudyItem,
+    ThemeMode,
+};
+pub use pack::{
+    decode_manifest, decode_pack, encode_manifest, encode_pack, CurriculumCache, PackError,
+};
+pub use planner::{
+    compute_plan_projection, upcoming_jlpt_dates, CertificationPlan, PaceAssessment,
+    PlanProjection, StageMilestone,
+};
+pub use romaji::{
+    hiragana_to_katakana, katakana_to_hiragana, reading_matches, romaji_to_hiragana,
+    romaji_to_katakana,
+};
+pub use session::{
+    build_today_session, DailySessionPlan, SessionCard, SessionCardKind, TodayQuota,
+};
+pub use srs::{
+    item_readiness, summarize_level, summarize_stage, CardKey, CardProgress, FsrsMemory,
+    LevelSummary, ProgressSnapshot, ReviewLogEntry, ReviewRating, SrsEngine, StageSummary,
+    WritingScaffold, GATE_THRESHOLD, RETAINED_STABILITY_DAYS,
+};
+pub use storage::{InMemoryUserStore, StorageError, UserStore};
+pub use stroke::{
+    evaluate_stroke, resample_stroke, resample_user_polyline, ResampledStroke, StrokeErrorKind,
+    StrokeEvaluation, StrokeShapeClass,
+};

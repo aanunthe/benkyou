@@ -1,0 +1,645 @@
+use flate2::read::GzDecoder;
+use kanji_core::{ContextualSentence, JlptLevel, SentenceToken};
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::Path;
+use tar::Archive;
+
+#[derive(Debug, Clone)]
+pub struct LexEntry {
+    pub reading: String,
+    pub gloss: String,
+    pub priority_rank: u8,
+}
+
+#[derive(Debug, Clone)]
+struct RawExample {
+    jp: String,
+    en: String,
+    ex_text: String,
+    target_reading: String,
+    target_gloss: String,
+    common: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct FuriganaRecord {
+    text: String,
+    reading: String,
+}
+
+pub struct SentenceCorpus {
+    /// Offline JP surface -> best reading + concise English gloss for tap-any-word lookup.
+    pub lexicon: HashMap<String, LexEntry>,
+    /// Map kanji char -> candidate example sentences from `JMdict_e_examp.gz`.
+    examples_by_kanji: HashMap<char, Vec<usize>>,
+    examples: Vec<RawExample>,
+    /// Fallback common compounds keyed by kanji char for rare N1 entries with < 2 sentences.
+    compounds_by_kanji: HashMap<char, Vec<(String, LexEntry)>>,
+}
+
+fn is_kanji(c: char) -> bool {
+    ('\u{4E00}'..='\u{9FFF}').contains(&c) || ('\u{3400}'..='\u{4DBF}').contains(&c)
+}
+
+fn is_particle(s: &str) -> bool {
+    matches!(
+        s,
+        "は" | "が" | "を" | "に" | "へ" | "で" | "と" | "も" | "の" | "や" | "か" | "ね" | "よ" | "な" | "わ" | "ぞ" | "さ"
+    )
+}
+
+fn load_jmdict_furigana(path: &Path) -> Result<HashMap<String, String>, String> {
+    let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    let gz = GzDecoder::new(BufReader::new(file));
+    let mut archive = Archive::new(gz);
+    let mut map = HashMap::with_capacity(120_000);
+
+    for entry_res in archive.entries().map_err(|e| format!("tar entries: {e}"))? {
+        let mut entry = entry_res.map_err(|e| format!("tar entry: {e}"))?;
+        let name = entry
+            .path()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !name.ends_with(".json") {
+            continue;
+        }
+        let mut raw = String::new();
+        entry
+            .read_to_string(&mut raw)
+            .map_err(|e| format!("read furigana json: {e}"))?;
+        let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        let records: Vec<FuriganaRecord> =
+            serde_json::from_str(trimmed).map_err(|e| format!("parse furigana json: {e}"))?;
+        for r in records {
+            if !r.text.is_empty() && !r.reading.is_empty() {
+                map.entry(r.text).or_insert(r.reading);
+            }
+        }
+        break;
+    }
+
+    Ok(map)
+}
+
+pub fn build_sentence_corpus(
+    jmdict_gz: &Path,
+    furigana_tar_gz: &Path,
+    target_kanji: &HashSet<char>,
+) -> Result<SentenceCorpus, String> {
+    let furigana_map = load_jmdict_furigana(furigana_tar_gz)?;
+
+    let file = File::open(jmdict_gz).map_err(|e| format!("open {}: {e}", jmdict_gz.display()))?;
+    let decoder = GzDecoder::new(BufReader::new(file));
+    let mut reader = Reader::from_reader(BufReader::new(decoder));
+    reader.config_mut().trim_text(true);
+
+    let mut lexicon: HashMap<String, LexEntry> = HashMap::with_capacity(140_000);
+    let mut examples: Vec<RawExample> = Vec::with_capacity(32_000);
+    let mut examples_by_kanji: HashMap<char, Vec<usize>> = HashMap::new();
+    let mut compounds_by_kanji: HashMap<char, Vec<(String, LexEntry)>> = HashMap::new();
+
+    let mut buf = Vec::with_capacity(4096);
+    let mut in_entry = false;
+    let mut in_sense = false;
+    let mut in_example = false;
+
+    let mut kebs: Vec<String> = Vec::new();
+    let mut rebs: Vec<String> = Vec::new();
+    let mut is_common = false;
+    let mut priority_rank: u8 = 5;
+    let mut glosses: Vec<String> = Vec::new();
+
+    let mut ex_text = String::new();
+    let mut ex_jp = String::new();
+    let mut ex_en = String::new();
+    let mut ex_sent_lang: Option<String> = None;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Tag {
+        None,
+        Keb,
+        KePri,
+        Reb,
+        RePri,
+        Gloss,
+        ExText,
+        ExSent,
+    }
+    let mut tag = Tag::None;
+    let mut text = String::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                text.clear();
+                match e.local_name().as_ref() {
+                    b"entry" => {
+                        in_entry = true;
+                        kebs.clear();
+                        rebs.clear();
+                        is_common = false;
+                        priority_rank = 5;
+                        glosses.clear();
+                    }
+                    b"keb" if in_entry => tag = Tag::Keb,
+                    b"ke_pri" if in_entry => tag = Tag::KePri,
+                    b"reb" if in_entry => tag = Tag::Reb,
+                    b"re_pri" if in_entry => tag = Tag::RePri,
+                    b"sense" if in_entry => in_sense = true,
+                    b"gloss" if in_sense && !in_example => {
+                        let is_en = !e.attributes().flatten().any(|a| {
+                            a.key.as_ref() == b"xml:lang"
+                                && a.unescape_value()
+                                    .map(|v| v != "eng")
+                                    .unwrap_or(false)
+                        });
+                        if is_en {
+                            tag = Tag::Gloss;
+                        }
+                    }
+                    b"example" if in_sense => {
+                        in_example = true;
+                        ex_text.clear();
+                        ex_jp.clear();
+                        ex_en.clear();
+                        ex_sent_lang = None;
+                    }
+                    b"ex_text" if in_example => tag = Tag::ExText,
+                    b"ex_sent" if in_example => {
+                        ex_sent_lang = None;
+                        for attr in e.attributes().flatten() {
+                            if attr.key.as_ref() == b"xml:lang" {
+                                if let Ok(v) = attr.unescape_value() {
+                                    ex_sent_lang = Some(v.into_owned());
+                                }
+                            }
+                        }
+                        tag = Tag::ExSent;
+                    }
+                    _ => tag = Tag::None,
+                }
+            }
+            Ok(Event::Text(t)) if tag != Tag::None => {
+                if let Ok(s) = t.unescape() {
+                    text.push_str(&s);
+                }
+            }
+            Ok(Event::End(e)) => {
+                match e.local_name().as_ref() {
+                    b"keb" if tag == Tag::Keb => {
+                        let s = text.trim();
+                        if !s.is_empty() {
+                            kebs.push(s.to_string());
+                        }
+                    }
+                    b"ke_pri" | b"re_pri" if matches!(tag, Tag::KePri | Tag::RePri) => {
+                        let p = text.trim();
+                        if matches!(p, "ichi1" | "news1" | "spec1" | "gai1") {
+                            is_common = true;
+                            priority_rank = priority_rank.min(1);
+                        } else if matches!(p, "ichi2" | "news2" | "spec2" | "gai2") {
+                            is_common = true;
+                            priority_rank = priority_rank.min(2);
+                        } else if let Some(rest) = p.strip_prefix("nf") {
+                            is_common = true;
+                            if let Ok(n) = rest.parse::<u8>() {
+                                priority_rank = priority_rank.min(if n <= 12 { 2 } else { 3 });
+                            }
+                        }
+                    }
+                    b"reb" if tag == Tag::Reb => {
+                        let s = text.trim();
+                        if !s.is_empty() {
+                            rebs.push(s.to_string());
+                        }
+                    }
+                    b"gloss" if tag == Tag::Gloss => {
+                        let g = text.trim();
+                        if !g.is_empty() && glosses.len() < 2 {
+                            glosses.push(g.to_string());
+                        }
+                    }
+                    b"ex_text" if tag == Tag::ExText => {
+                        ex_text = text.trim().to_string();
+                    }
+                    b"ex_sent" if tag == Tag::ExSent => {
+                        match ex_sent_lang.as_deref() {
+                            Some("jpn") if ex_jp.is_empty() => ex_jp = text.trim().to_string(),
+                            Some("eng") if ex_en.is_empty() => ex_en = text.trim().to_string(),
+                            _ => {}
+                        }
+                        ex_sent_lang = None;
+                    }
+                    b"example" if in_example => {
+                        in_example = false;
+                        if !ex_jp.is_empty() && !ex_en.is_empty() {
+                            let reading = furigana_map
+                                .get(&ex_text)
+                                .cloned()
+                                .or_else(|| rebs.first().cloned())
+                                .unwrap_or_default();
+                            let gloss = glosses.join("; ");
+                            let char_len = ex_jp.chars().count();
+                            if (5..=52).contains(&char_len) && !gloss.is_empty() {
+                                let idx = examples.len();
+                                let mut seen = HashSet::new();
+                                for ch in ex_jp.chars() {
+                                    if target_kanji.contains(&ch) && seen.insert(ch) {
+                                        examples_by_kanji.entry(ch).or_default().push(idx);
+                                    }
+                                }
+                                examples.push(RawExample {
+                                    jp: std::mem::take(&mut ex_jp),
+                                    en: std::mem::take(&mut ex_en),
+                                    ex_text: std::mem::take(&mut ex_text),
+                                    target_reading: reading,
+                                    target_gloss: gloss,
+                                    common: is_common,
+                                });
+                            }
+                        }
+                    }
+                    b"sense" if in_sense => in_sense = false,
+                    b"entry" if in_entry => {
+                        in_entry = false;
+                        if !glosses.is_empty() && !rebs.is_empty() {
+                            let gloss = glosses.join("; ");
+                            let primary_reb = &rebs[0];
+                            // Register primary kanji surfaces (and kana words of len >= 2 for tap-to-gloss).
+                            for keb in kebs.iter().take(2) {
+                                let reading = furigana_map
+                                    .get(keb)
+                                    .cloned()
+                                    .unwrap_or_else(|| primary_reb.clone());
+                                let entry = LexEntry {
+                                    reading,
+                                    gloss: gloss.clone(),
+                                    priority_rank,
+                                };
+                                let should_replace = match lexicon.get(keb) {
+                                    None => true,
+                                    Some(old) => entry.priority_rank < old.priority_rank,
+                                };
+                                if should_replace {
+                                    lexicon.insert(keb.clone(), entry.clone());
+                                }
+                                // Keep compact common compound candidates per target kanji for rare N1 fallback.
+                                if keb.chars().count() <= 6 {
+                                    let mut seen = HashSet::new();
+                                    for ch in keb.chars() {
+                                        if target_kanji.contains(&ch) && seen.insert(ch) {
+                                            let list = compounds_by_kanji.entry(ch).or_default();
+                                            if list.len() < 12 {
+                                                list.push((keb.clone(), entry.clone()));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if kebs.is_empty() && primary_reb.chars().count() >= 2 {
+                                let entry = LexEntry {
+                                    reading: primary_reb.clone(),
+                                    gloss,
+                                    priority_rank,
+                                };
+                                let should_replace = match lexicon.get(primary_reb) {
+                                    None => true,
+                                    Some(old) => entry.priority_rank < old.priority_rank,
+                                };
+                                if should_replace {
+                                    lexicon.insert(primary_reb.clone(), entry);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                tag = Tag::None;
+                text.clear();
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("JMdict XML error: {e}")),
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    Ok(SentenceCorpus {
+        lexicon,
+        examples_by_kanji,
+        examples,
+        compounds_by_kanji,
+    })
+}
+
+impl SentenceCorpus {
+    /// Selects up to `max_count` level-appropriate contextual sentences for `ch` at `level`,
+    /// tokenizing every sentence for 100% offline tap-any-word glosses.
+    pub fn pick_sentences_for_kanji(
+        &self,
+        ch: char,
+        level: JlptLevel,
+        jlpt_map: &HashMap<char, JlptLevel>,
+        fallback_reading: &str,
+        fallback_meaning: &str,
+        next_sent_id: &mut u32,
+    ) -> Vec<ContextualSentence> {
+        let max_count = 4usize;
+        let mut candidates: Vec<(i32, usize)> = Vec::new();
+        if let Some(indices) = self.examples_by_kanji.get(&ch) {
+            for &idx in indices {
+                let ex = &self.examples[idx];
+                let score = score_example(ex, ch, level, jlpt_map);
+                candidates.push((score, idx));
+            }
+        }
+        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+        let mut picked = Vec::with_capacity(max_count);
+        let mut seen_texts: HashSet<String> = HashSet::new();
+        let mut seen_targets: HashSet<String> = HashSet::new();
+
+        // First pass: prefer distinct target words/readings for variety.
+        for &(_, idx) in &candidates {
+            if picked.len() >= max_count {
+                break;
+            }
+            let ex = &self.examples[idx];
+            if !seen_texts.insert(ex.jp.clone()) {
+                continue;
+            }
+            if !ex.ex_text.contains(ch) && !seen_targets.is_empty() && picked.len() >= 2 {
+                continue;
+            }
+            let target_key = if ex.ex_text.contains(ch) {
+                ex.ex_text.as_str()
+            } else {
+                ""
+            };
+            if !target_key.is_empty()
+                && !seen_targets.insert(target_key.to_string())
+                && candidates.len() > 8
+            {
+                continue;
+            }
+            picked.push(self.materialize_example(ex, ch, fallback_reading, fallback_meaning, next_sent_id));
+        }
+
+        // Second pass if diversity filter left < max_count.
+        if picked.len() < max_count {
+            for &(_, idx) in &candidates {
+                if picked.len() >= max_count {
+                    break;
+                }
+                let ex = &self.examples[idx];
+                if seen_texts.insert(ex.jp.clone()) {
+                    picked.push(self.materialize_example(ex, ch, fallback_reading, fallback_meaning, next_sent_id));
+                }
+            }
+        }
+
+        // Fallback for rare N1 kanji with < 2 full sentences: real JMdict common compounds.
+        if picked.len() < 2 {
+            if let Some(compounds) = self.compounds_by_kanji.get(&ch) {
+                let mut sorted = compounds.clone();
+                sorted.sort_by_key(|(w, e)| (e.priority_rank, w.chars().count()));
+                for (word, entry) in sorted {
+                    if picked.len() >= 3 {
+                        break;
+                    }
+                    if !seen_texts.insert(word.clone()) {
+                        continue;
+                    }
+                    let id = *next_sent_id;
+                    *next_sent_id += 1;
+                    picked.push(ContextualSentence {
+                        id,
+                        jp_text: word.clone(),
+                        en_text: entry.gloss.clone(),
+                        target_reading: entry.reading.clone(),
+                        target_meaning: entry.gloss.clone(),
+                        tokens: vec![SentenceToken {
+                            surface: word,
+                            reading: Some(entry.reading),
+                            gloss: Some(entry.gloss),
+                            is_target: true,
+                        }],
+                        is_compound_fallback: true,
+                    });
+                }
+            }
+        }
+
+        picked
+    }
+
+    fn materialize_example(
+        &self,
+        ex: &RawExample,
+        ch: char,
+        fallback_reading: &str,
+        fallback_meaning: &str,
+        next_sent_id: &mut u32,
+    ) -> ContextualSentence {
+        let id = *next_sent_id;
+        *next_sent_id += 1;
+
+        let target_span = if ex.ex_text.contains(ch) && ex.jp.contains(&ex.ex_text) {
+            Some(ex.ex_text.as_str())
+        } else {
+            None
+        };
+
+        let tokens = self.tokenize_sentence(&ex.jp, ch, target_span, &ex.target_reading, &ex.target_gloss);
+        let (target_reading, target_meaning) = if let Some(t) = tokens.iter().find(|t| t.is_target)
+        {
+            (
+                t.reading
+                    .clone()
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or_else(|| fallback_reading.to_string()),
+                t.gloss
+                    .clone()
+                    .filter(|g| !g.is_empty())
+                    .unwrap_or_else(|| fallback_meaning.to_string()),
+            )
+        } else {
+            (fallback_reading.to_string(), fallback_meaning.to_string())
+        };
+
+        ContextualSentence {
+            id,
+            jp_text: ex.jp.clone(),
+            en_text: ex.en.clone(),
+            target_reading,
+            target_meaning,
+            tokens,
+            is_compound_fallback: false,
+        }
+    }
+
+    fn tokenize_sentence(
+        &self,
+        jp: &str,
+        target_kanji: char,
+        target_span: Option<&str>,
+        target_reading: &str,
+        target_gloss: &str,
+    ) -> Vec<SentenceToken> {
+        let chars: Vec<char> = jp.chars().collect();
+        let mut tokens = Vec::new();
+        let mut target_marked = false;
+        let mut i = 0usize;
+
+        let target_chars: Option<Vec<char>> = target_span.map(|s| s.chars().collect());
+
+        while i < chars.len() {
+            // Check exact match with anchored `<ex_text>` target span first.
+            if !target_marked {
+                if let Some(ref tc) = target_chars {
+                    if i + tc.len() <= chars.len() && &chars[i..i + tc.len()] == tc.as_slice() {
+                        let surf: String = tc.iter().collect();
+                        tokens.push(SentenceToken {
+                            surface: surf,
+                            reading: (!target_reading.is_empty())
+                                .then(|| target_reading.to_string()),
+                            gloss: (!target_gloss.is_empty()).then(|| target_gloss.to_string()),
+                            is_target: true,
+                        });
+                        target_marked = true;
+                        i += tc.len();
+                        continue;
+                    }
+                }
+            }
+
+            // Longest-match offline JMdict lookup (up to 6 chars).
+            let max_len = (chars.len() - i).min(6);
+            let mut matched: Option<(usize, &LexEntry)> = None;
+            for len in (1..=max_len).rev() {
+                if len == 1 && !is_kanji(chars[i]) {
+                    continue;
+                }
+                let sub: String = chars[i..i + len].iter().collect();
+                if let Some(entry) = self.lexicon.get(&sub) {
+                    // Avoid swallowing kanji inside kana-only coincidences unless entry is common.
+                    if len >= 2 || is_kanji(chars[i]) {
+                        matched = Some((len, entry));
+                        break;
+                    }
+                }
+            }
+
+            if let Some((len, entry)) = matched {
+                let surf: String = chars[i..i + len].iter().collect();
+                let is_tgt = !target_marked && surf.contains(target_kanji);
+                if is_tgt {
+                    target_marked = true;
+                }
+                tokens.push(SentenceToken {
+                    surface: surf,
+                    reading: Some(entry.reading.clone()),
+                    gloss: Some(entry.gloss.clone()),
+                    is_target: is_tgt,
+                });
+                i += len;
+                continue;
+            }
+
+            // Single punctuation/kana/unmatched char.
+            let surf = chars[i].to_string();
+            let is_tgt = !target_marked && chars[i] == target_kanji;
+            if is_tgt {
+                target_marked = true;
+            }
+            let particle_gloss = match surf.as_str() {
+                "は" => Some("topic marker"),
+                "が" => Some("subject marker"),
+                "を" => Some("object marker"),
+                "に" => Some("to / at / in"),
+                "へ" => Some("toward"),
+                "で" => Some("at / by means of"),
+                "と" => Some("and / with / quote"),
+                "も" => Some("also / too"),
+                "の" => Some("of / possessive"),
+                "や" => Some("and (non-exhaustive)"),
+                "か" => Some("question marker"),
+                _ => None,
+            };
+            // Merge adjacent unglossed non-target, non-particle kana/punctuation cleanly.
+            if !is_tgt && particle_gloss.is_none() && !is_kanji(chars[i]) && !is_particle(&surf) {
+                if let Some(last) = tokens.last_mut() {
+                    if !last.is_target
+                        && last.gloss.is_none()
+                        && !last.surface.chars().any(is_kanji)
+                    {
+                        last.surface.push(chars[i]);
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
+            tokens.push(SentenceToken {
+                surface: surf,
+                reading: None,
+                gloss: particle_gloss.map(str::to_string),
+                is_target: is_tgt,
+            });
+            i += 1;
+        }
+
+        tokens
+    }
+}
+
+fn score_example(
+    ex: &RawExample,
+    target_kanji: char,
+    level: JlptLevel,
+    jlpt_map: &HashMap<char, JlptLevel>,
+) -> i32 {
+    let mut score = 0i32;
+
+    if ex.ex_text.contains(target_kanji) && ex.jp.contains(&ex.ex_text) {
+        score += 40;
+    }
+    if ex.common {
+        score += 20;
+    }
+
+    let len = ex.jp.chars().count();
+    let (ideal_min, ideal_max) = match level {
+        JlptLevel::N5 | JlptLevel::N4 => (8, 22),
+        JlptLevel::N3 => (10, 28),
+        JlptLevel::N2 | JlptLevel::N1 => (12, 38),
+    };
+    if len >= ideal_min && len <= ideal_max {
+        score += 25;
+    } else if len < ideal_min {
+        score -= 5;
+    } else {
+        score -= (len - ideal_max) as i32 * 2;
+    }
+
+    // Strongly penalize sentences containing kanji harder than the target JLPT level.
+    for ch in ex.jp.chars() {
+        if !is_kanji(ch) || ch == target_kanji {
+            continue;
+        }
+        match jlpt_map.get(&ch) {
+            Some(&k_lvl) if k_lvl <= level => score += 2,
+            Some(&k_lvl) => {
+                let gap = (k_lvl as i32) - (level as i32);
+                score -= gap * 18;
+            }
+            None => score -= 22,
+        }
+    }
+
+    score
+}

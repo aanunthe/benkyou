@@ -1,0 +1,401 @@
+use chrono::{Duration, NaiveDate, Utc};
+use kanji_core::storage::sqlite::SqliteUserStore;
+use kanji_core::{
+    compute_plan_projection, decode_manifest, decode_pack, evaluate_stroke, reading_matches,
+    resample_stroke, romaji_to_hiragana, summarize_level, upcoming_jlpt_dates, BackupSnapshot,
+    CardKey, CardProgress, CertificationPlan, CurriculumManifest, CurriculumStage, FsrsMemory,
+    ItemKind, JlptLevel, MasteryExamSession, PaceAssessment, ProgressSnapshot, ReviewRating,
+    SkillTrack, SrsEngine, StrokeErrorKind, StudyItem, ThemeMode, UserStore, WritingScaffold,
+    GATE_THRESHOLD,
+};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+
+fn data_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../kanji-app/assets/data")
+}
+
+fn load_all_items() -> (CurriculumManifest, HashMap<String, StudyItem>) {
+    let manifest_bytes = fs::read(data_dir().join("manifest.bin.gz")).expect("manifest exists");
+    let manifest = decode_manifest(&manifest_bytes).expect("manifest decodes");
+    let mut map = HashMap::new();
+    for lvl in JlptLevel::ALL {
+        let bytes = fs::read(data_dir().join(lvl.pack_filename())).expect("pack exists");
+        let pack = decode_pack(&bytes).expect("pack decodes");
+        assert_eq!(pack.level, lvl);
+        for it in pack.items {
+            map.insert(format!("{:?}:{}", it.stage, it.literal), it);
+        }
+    }
+    (manifest, map)
+}
+
+fn jitter_points(pts: &[[f32; 2]], amp: f32) -> Vec<[f32; 2]> {
+    // Smooth low-frequency hand drift (realistic finger motion, not 40-Hz sawtooth jitter).
+    let n = pts.len().max(1) as f32;
+    pts.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let t = i as f32 / n;
+            let dx = amp * (t * std::f32::consts::TAU).sin() * 0.6;
+            let dy = amp * (t * std::f32::consts::PI).cos() * 0.6;
+            [(p[0] + dx).clamp(0.0, 1.0), (p[1] + dy).clamp(0.0, 1.0)]
+        })
+        .collect()
+}
+
+#[test]
+fn romaji_to_kana_comprehensive() {
+    assert_eq!(romaji_to_hiragana("taberu"), "たべる");
+    assert_eq!(romaji_to_hiragana("katta"), "かった");
+    assert_eq!(romaji_to_hiragana("kippu"), "きっぷ");
+    assert_eq!(romaji_to_hiragana("sha"), "しゃ");
+    assert_eq!(romaji_to_hiragana("chotto"), "ちょっと");
+    assert_eq!(romaji_to_hiragana("ryokou"), "りょこう");
+    assert_eq!(romaji_to_hiragana("gakkou"), "がっこう");
+    assert_eq!(romaji_to_hiragana("konnichiwa"), "こんにちわ");
+    assert_eq!(romaji_to_hiragana("shimbun"), "しんぶん");
+    assert_eq!(romaji_to_hiragana("n'a"), "んあ");
+    assert_eq!(romaji_to_hiragana("wo"), "を");
+    assert_eq!(romaji_to_hiragana("sya"), "しゃ");
+    assert_eq!(romaji_to_hiragana("ti"), "ち");
+    assert_eq!(romaji_to_hiragana("tu"), "つ");
+    assert_eq!(romaji_to_hiragana("hu"), "ふ");
+
+    assert!(reading_matches("taberu", "たべる"));
+    assert!(reading_matches("TABERU", "タベル"));
+    assert!(reading_matches("た.べる", "たべる"));
+    assert!(reading_matches("ko-hi-", "コーヒー"));
+    assert!(!reading_matches("nomu", "たべる"));
+}
+
+#[test]
+fn fsrs_dual_tracks_and_strict_80_gate() {
+    let (manifest, _) = load_all_items();
+    let now = Utc::now();
+    let hira_entries = manifest.entries_in_stage(CurriculumStage::N5Hiragana);
+    assert!(hira_entries.len() >= 46);
+
+    let mut snap = ProgressSnapshot::default();
+    assert!(snap.is_stage_unlocked(&manifest, CurriculumStage::N5Hiragana));
+    assert!(!snap.is_stage_unlocked(&manifest, CurriculumStage::N5Katakana));
+    assert!(!snap.is_stage_unlocked(&manifest, CurriculumStage::N5Kanji));
+    assert!(!snap.is_stage_unlocked(&manifest, CurriculumStage::N4Kanji));
+
+    // Advance all hiragana items to stability just below 80% gate.
+    for e in &hira_entries {
+        let low = CardProgress {
+            key: CardKey::new(e.id, SkillTrack::ContextReading),
+            learned_at: now,
+            fsrs_state: Some(FsrsMemory {
+                stability: 8.0,
+                difficulty: 4.5,
+            }),
+            due_at: now + Duration::days(8),
+            reps: 3,
+            lapses: 0,
+            last_reviewed_at: Some(now),
+        };
+        snap.cards.insert(low.key, low);
+        if e.has_writing_track() {
+            let low_w = CardProgress {
+                key: CardKey::new(e.id, SkillTrack::Writing),
+                learned_at: now,
+                fsrs_state: Some(FsrsMemory {
+                    stability: 8.0,
+                    difficulty: 4.5,
+                }),
+                due_at: now + Duration::days(8),
+                reps: 3,
+                lapses: 0,
+                last_reviewed_at: Some(now),
+            };
+            snap.cards.insert(low_w.key, low_w);
+        }
+    }
+    let r_low = snap.stage_readiness(&manifest, CurriculumStage::N5Hiragana);
+    assert!(
+        r_low < GATE_THRESHOLD,
+        "expected readiness < 80%, got {r_low}"
+    );
+    assert!(!snap.is_stage_unlocked(&manifest, CurriculumStage::N5Katakana));
+
+    // Boost stability to 16d -> Retained (>= 85% readiness) -> Katakana unlocks strictly.
+    for c in snap.cards.values_mut() {
+        c.fsrs_state = Some(FsrsMemory {
+            stability: 16.0,
+            difficulty: 4.0,
+        });
+    }
+    assert!(snap.stage_readiness(&manifest, CurriculumStage::N5Hiragana) >= GATE_THRESHOLD);
+    assert!(snap.is_stage_unlocked(&manifest, CurriculumStage::N5Katakana));
+    assert!(!snap.is_stage_unlocked(&manifest, CurriculumStage::N5Kanji));
+
+    // Verify FSRS scheduler advances independent tracks cleanly.
+    let first = hira_entries[0];
+    let engine = SrsEngine::default();
+    let w0 = CardProgress::newly_learned(CardKey::new(first.id, SkillTrack::Writing), now);
+    let (w1, log1) = engine.review(&w0, ReviewRating::Good, 0, now);
+    assert_eq!(w1.reps, 1);
+    assert!(w1.stability() > 0.0);
+    assert!(w1.due_at > now);
+    assert_eq!(log1.key.track, SkillTrack::Writing);
+
+    // Check WritingScaffold progression.
+    assert_eq!(WritingScaffold::from_progress(None), WritingScaffold::Trace);
+    assert_eq!(
+        WritingScaffold::from_progress(Some(&w1)),
+        WritingScaffold::Trace
+    );
+    let mid = CardProgress {
+        reps: 3,
+        fsrs_state: Some(FsrsMemory {
+            stability: 4.0,
+            difficulty: 5.0,
+        }),
+        ..w1.clone()
+    };
+    assert_eq!(
+        WritingScaffold::from_progress(Some(&mid)),
+        WritingScaffold::StartHint
+    );
+    let strong = CardProgress {
+        reps: 5,
+        fsrs_state: Some(FsrsMemory {
+            stability: 12.0,
+            difficulty: 4.2,
+        }),
+        ..w1
+    };
+    assert_eq!(
+        WritingScaffold::from_progress(Some(&strong)),
+        WritingScaffold::BlankRecall
+    );
+
+    let lvl_sum = summarize_level(&manifest, &snap, JlptLevel::N5, now);
+    assert_eq!(lvl_sum.stages.len(), 3);
+}
+
+#[test]
+fn planner_and_mastery_exam_contracts() {
+    let (manifest, _) = load_all_items();
+    let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+    let dates = upcoming_jlpt_dates(today, 4);
+    assert_eq!(dates.len(), 4);
+    assert!(dates.iter().all(|&d| d > today));
+
+    let snap = ProgressSnapshot::default();
+    let realistic_plan = CertificationPlan::new(
+        JlptLevel::N5,
+        NaiveDate::from_ymd_opt(2027, 7, 4).unwrap(),
+        Utc::now(),
+    );
+    let proj_n5 = compute_plan_projection(&realistic_plan, &manifest, &snap, today);
+    assert!(proj_n5.new_items_per_day >= 1 && proj_n5.new_items_per_day <= 5);
+    assert_eq!(proj_n5.pace, PaceAssessment::Sustainable);
+
+    let impossible_plan = CertificationPlan::new(
+        JlptLevel::N1,
+        today + Duration::days(30),
+        Utc::now(),
+    );
+    let proj_n1 = compute_plan_projection(&impossible_plan, &manifest, &snap, today);
+    assert_eq!(proj_n1.pace, PaceAssessment::Unrealistic);
+
+    // Mastery Exam: fails if reading is 100% but writing is < 80% (fail 2 of the writing items).
+    let mut exam = MasteryExamSession::generate(&manifest, CurriculumStage::N5Katakana, 10);
+    let exam_items = exam.items.clone();
+    let mut failed_w = 0usize;
+    for it in &exam_items {
+        let w = if it.has_writing_track {
+            if failed_w < 2 {
+                failed_w += 1;
+                Some(false)
+            } else {
+                Some(true)
+            }
+        } else {
+            None
+        };
+        exam.record_result(it.item_id, w, true);
+    }
+    let fail_grade = exam.grade(&manifest, Utc::now());
+    assert!(!fail_grade.record.passed);
+    assert!(fail_grade.seeded_cards.is_empty());
+
+    // Passes at >= 80% in BOTH writing and reading and seeds FSRS cards.
+    let mut exam_pass = MasteryExamSession::generate(&manifest, CurriculumStage::N5Katakana, 10);
+    let exam_pass_items = exam_pass.items.clone();
+    for it in &exam_pass_items {
+        let w = it.has_writing_track.then_some(true);
+        exam_pass.record_result(it.item_id, w, true);
+    }
+    let pass_grade = exam_pass.grade(&manifest, Utc::now());
+    assert!(pass_grade.record.passed);
+    assert!(!pass_grade.seeded_cards.is_empty());
+    let snap2 = ProgressSnapshot::from_cards(pass_grade.seeded_cards, [CurriculumStage::N5Katakana]);
+    assert!(snap2.stage_readiness(&manifest, CurriculumStage::N5Katakana) >= 0.80);
+    assert!(snap2.is_stage_unlocked(&manifest, CurriculumStage::N5Kanji));
+}
+
+#[test]
+fn real_kanjivg_stroke_matcher_and_pack_integrity() {
+    let (manifest, items) = load_all_items();
+
+    // Verify canonical Waller JLPT kanji counts across all 5 tiers.
+    let count_kind = |stage, kind| {
+        manifest
+            .entries_in_stage(stage)
+            .into_iter()
+            .filter(|e| e.kind == kind)
+            .count()
+    };
+    assert_eq!(count_kind(CurriculumStage::N5Hiragana, ItemKind::Hiragana), 46);
+    assert_eq!(count_kind(CurriculumStage::N5Katakana, ItemKind::Katakana), 49); // 46 + ー + ゛ + ゜
+    assert_eq!(count_kind(CurriculumStage::N5Kanji, ItemKind::Kanji), 79);
+    assert_eq!(count_kind(CurriculumStage::N4Kanji, ItemKind::Kanji), 166);
+    assert_eq!(count_kind(CurriculumStage::N3Kanji, ItemKind::Kanji), 367);
+    assert_eq!(count_kind(CurriculumStage::N2Kanji, ItemKind::Kanji), 367);
+    assert_eq!(count_kind(CurriculumStage::N1Kanji, ItemKind::Kanji), 1232);
+
+    let targets = [
+        ("N5Kanji", "一"),
+        ("N5Kanji", "日"),
+        ("N5Kanji", "木"),
+        ("N5Kanji", "語"),
+        ("N5Hiragana", "あ"),
+        ("N5Hiragana", "ぬ"),
+        ("N5Hiragana", "を"),
+        ("N5Katakana", "シ"),
+        ("N5Katakana", "ツ"),
+        ("N5Katakana", "゛"),
+        ("N5Katakana", "゜"),
+    ];
+
+    // Also stress-test the highest-stroke-count N1 kanji in the compiled pack.
+    let hardest_n1 = items
+        .values()
+        .filter(|it| it.stage == CurriculumStage::N1Kanji)
+        .max_by_key(|it| it.strokes.len())
+        .expect("N1 kanji present");
+    assert!(hardest_n1.strokes.len() >= 20, "expected >=20 stroke N1 kanji");
+    for (idx, stroke) in hardest_n1.strokes.iter().enumerate() {
+        let ref_res = resample_stroke(stroke, 40);
+        let jittered = jitter_points(&ref_res.points, 0.015);
+        let ev = evaluate_stroke(&jittered, &hardest_n1.strokes, idx, WritingScaffold::BlankRecall);
+        assert!(
+            ev.accepted,
+            "hardest N1 {} stroke #{idx} failed: {:?}",
+            hardest_n1.literal, ev
+        );
+    }
+
+    for (stage_name, glyph) in targets {
+        let key = format!("{stage_name}:{glyph}");
+        let item = items
+            .get(&key)
+            .unwrap_or_else(|| panic!("missing item {key}"));
+        assert!(!item.strokes.is_empty(), "{key} must have strokes");
+
+        // Every canonical stroke (with slight realistic human jitter) must PASS in Trace and BlankRecall.
+        for (idx, stroke) in item.strokes.iter().enumerate() {
+            let ref_res = resample_stroke(stroke, 40);
+            let jittered = jitter_points(&ref_res.points, 0.015);
+            let ev_trace =
+                evaluate_stroke(&jittered, &item.strokes, idx, WritingScaffold::Trace);
+            assert!(
+                ev_trace.accepted,
+                "{key} stroke #{idx} jittered trace failed: {:?}",
+                ev_trace
+            );
+            let ev_blank =
+                evaluate_stroke(&jittered, &item.strokes, idx, WritingScaffold::BlankRecall);
+            assert!(
+                ev_blank.accepted,
+                "{key} stroke #{idx} jittered blank failed: {:?}",
+                ev_blank
+            );
+        }
+    }
+
+    // Reversed stroke on `一` must report WrongDirection.
+    let ichi = items.get("N5Kanji:一").unwrap();
+    let mut rev = resample_stroke(&ichi.strokes[0], 32).points;
+    rev.reverse();
+    let ev_rev = evaluate_stroke(&rev, &ichi.strokes, 0, WritingScaffold::Trace);
+    assert!(!ev_rev.accepted);
+    assert_eq!(ev_rev.error, Some(StrokeErrorKind::WrongDirection));
+
+    // Swapped stroke order on `日` (drawing stroke 2 instead of stroke 1) must report WrongOrder.
+    let nichi = items.get("N5Kanji:日").unwrap();
+    let stroke2 = resample_stroke(&nichi.strokes[1], 32).points;
+    let ev_ord = evaluate_stroke(&stroke2, &nichi.strokes, 0, WritingScaffold::Trace);
+    assert!(!ev_ord.accepted);
+    assert!(
+        matches!(
+            ev_ord.error,
+            Some(StrokeErrorKind::WrongOrder {
+                expected_index: 0,
+                matched_index: 1
+            })
+        ),
+        "expected WrongOrder on 日 stroke 2 drawn first, got {:?}",
+        ev_ord
+    );
+
+    // Wild scribble far from stroke must fail.
+    let wild = vec![[0.05, 0.95], [0.15, 0.92], [0.25, 0.98], [0.95, 0.05]];
+    let ev_wild = evaluate_stroke(&wild, &ichi.strokes, 0, WritingScaffold::BlankRecall);
+    assert!(!ev_wild.accepted);
+}
+
+#[test]
+fn sqlite_store_and_json_backup_round_trip() {
+    let mut store = SqliteUserStore::open_in_memory().expect("sqlite in-memory");
+    let now = Utc::now();
+    let plan = CertificationPlan::new(
+        JlptLevel::N3,
+        NaiveDate::from_ymd_opt(2027, 12, 5).unwrap(),
+        now,
+    );
+    store.save_plan(&plan).unwrap();
+    store.save_theme(ThemeMode::SumiDark).unwrap();
+
+    let card = CardProgress {
+        key: CardKey::new(kanji_core::ItemId::new(42), SkillTrack::Writing),
+        learned_at: now,
+        fsrs_state: Some(FsrsMemory {
+            stability: 12.5,
+            difficulty: 5.1,
+        }),
+        due_at: now + Duration::days(10),
+        reps: 4,
+        lapses: 1,
+        last_reviewed_at: Some(now),
+    };
+    store.upsert_card(&card).unwrap();
+
+    let backup = store.export_backup().unwrap();
+    let json = backup.export_json().unwrap();
+    let parsed = BackupSnapshot::import_json(&json).unwrap();
+    assert_eq!(parsed.cards.len(), 1);
+    assert_eq!(parsed.theme, ThemeMode::SumiDark);
+    assert_eq!(parsed.plan.as_ref().unwrap().target_level, JlptLevel::N3);
+
+    // Reject corrupted stability.
+    let mut bad = parsed.clone();
+    bad.cards[0].fsrs_state = Some(FsrsMemory {
+        stability: -5.0,
+        difficulty: 5.0,
+    });
+    assert!(bad.validate().is_err());
+
+    let mut store2 = SqliteUserStore::open_in_memory().unwrap();
+    store2.import_backup(&parsed).unwrap();
+    let snap2 = store2.load_snapshot().unwrap();
+    assert_eq!(snap2.cards.len(), 1);
+    assert_eq!(store2.load_theme().unwrap(), ThemeMode::SumiDark);
+    assert_eq!(store2.load_plan().unwrap().unwrap().target_level, JlptLevel::N3);
+}
