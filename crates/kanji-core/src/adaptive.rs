@@ -1,10 +1,10 @@
 use crate::confusables::confusable_peers;
-use crate::model::{CurriculumManifest, CurriculumStage, ItemId, ManifestEntry, SkillTrack};
+use crate::model::{CurriculumManifest, CurriculumStage, ItemId, ItemKind, ManifestEntry, SkillTrack};
 use crate::session::{DailySessionPlan, RecallAngle, SessionCard, SessionCardKind, TodayQuota};
 use crate::srs::{CardKey, CardProgress, ProgressSnapshot, ReviewRating};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 /// Silent, locally inferred fluency band per curriculum stage.
 /// Never exposed directly to the learner as a configuration prompt or skip option.
@@ -178,8 +178,29 @@ impl AdaptiveProfile {
         self.sections.get(&Self::key(stage, track))
     }
 
-    /// Infers the learner's fluency band for a curriculum stage from response speed and accuracy.
-    pub fn stage_fluency(&self, stage: CurriculumStage) -> FluencyTier {
+    /// Continuous weakness score in `[0.0, 2.0]` combining accuracy deficit,
+    /// tier-calibrated response slowness, and active struggle-streak pressure.
+    /// Returns `0.5` neutral default when no attempts exist yet for `(stage, track)`.
+    pub fn section_weakness_score(&self, stage: CurriculumStage, track: SkillTrack) -> f32 {
+        let Some(stats) = self.section_stats(stage, track) else {
+            return 0.5;
+        };
+        if stats.samples == 0 {
+            return 0.5;
+        }
+        let acc_deficit = (1.0 - stats.ema_accuracy).clamp(0.0, 1.0);
+        let mult = Self::stage_time_multiplier(stage);
+        let (fast_ms, slow_ms) = match track {
+            SkillTrack::Writing => (2200.0 * mult, 5200.0 * mult),
+            SkillTrack::ContextReading => (3200.0 * mult, 8500.0 * mult),
+            SkillTrack::Grammar => (3500.0 * mult, 9500.0 * mult),
+        };
+        let time_slowness = ((stats.ema_duration_ms - fast_ms) / (slow_ms - fast_ms)).clamp(0.0, 1.0);
+        let streak_pressure = (stats.struggle_streak.min(4) as f32) * 0.0875;
+        (acc_deficit + 0.65 * time_slowness + streak_pressure).clamp(0.0, 2.0)
+    }
+
+    fn direct_stage_fluency(&self, stage: CurriculumStage) -> Option<(u32, bool, FluencyTier)> {
         let w = self.section_stats(stage, SkillTrack::Writing);
         let r = self.section_stats(stage, SkillTrack::ContextReading);
         let g = self.section_stats(stage, SkillTrack::Grammar);
@@ -188,7 +209,7 @@ impl AdaptiveProfile {
             + r.map_or(0, |s| s.samples)
             + g.map_or(0, |s| s.samples);
         if total_samples == 0 {
-            return FluencyTier::Steady;
+            return None;
         }
 
         let weighted_acc_num = w.map_or(0.0, |s| s.ema_accuracy * s.samples as f32)
@@ -219,7 +240,8 @@ impl AdaptiveProfile {
             Self::is_slow_threshold(stage, SkillTrack::Grammar, s.ema_duration_ms)
         });
 
-        if total_samples >= 4 && avg_acc >= 0.90 && max_fast_streak >= 4 && fast_all {
+        let struggling = avg_acc < 0.82 || max_struggle_streak >= 1 || any_slow;
+        let tier = if total_samples >= 4 && avg_acc >= 0.90 && max_fast_streak >= 4 && fast_all {
             FluencyTier::Accelerated
         } else if total_samples >= 3 && avg_acc >= 0.82 && prof_speed {
             FluencyTier::Proficient
@@ -227,7 +249,35 @@ impl AdaptiveProfile {
             FluencyTier::Novice
         } else {
             FluencyTier::Steady
+        };
+
+        Some((total_samples, struggling, tier))
+    }
+
+    /// Infers the learner's fluency band for a curriculum stage from response speed and accuracy.
+    /// Carries `Proficient` pacing onto newly unlocked stages (`< 3` samples, no misses/slowness)
+    /// from prerequisite performance without ever skipping a stage.
+    pub fn stage_fluency(&self, stage: CurriculumStage) -> FluencyTier {
+        if let Some((samples, struggling, tier)) = self.direct_stage_fluency(stage) {
+            if samples >= 3 || struggling {
+                return tier;
+            }
         }
+
+        let mut cur = stage;
+        while let Some(prev) = cur.prerequisite() {
+            if let Some((prev_samples, _, prev_tier)) = self.direct_stage_fluency(prev) {
+                if prev_samples >= 3 {
+                    return if matches!(prev_tier, FluencyTier::Proficient | FluencyTier::Accelerated) {
+                        FluencyTier::Proficient
+                    } else {
+                        FluencyTier::Steady
+                    };
+                }
+            }
+            cur = prev;
+        }
+        FluencyTier::Steady
     }
 
     pub fn new_items_budget(&self, stage: CurriculumStage) -> usize {
@@ -324,11 +374,112 @@ pub fn pick_recall_angle(
     }
 }
 
+fn weakness_priority(profile: &AdaptiveProfile, stage: CurriculumStage, track: SkillTrack) -> u32 {
+    ((2.0 - profile.section_weakness_score(stage, track)).clamp(0.0, 2.0) * 10.0).round() as u32
+}
+
+/// Interleaves unlearned items across Kanji/Kana core, Vocab, and Grammar buckets within `stage`
+/// so learners never starve Vocab or Grammar behind hundreds of Kanji. Silently weights cycle
+/// frequency toward slower/less accurate sections without exposing the plan.
+fn pick_interleaved_new_items(
+    manifest: &CurriculumManifest,
+    snapshot: &ProgressSnapshot,
+    profile: &AdaptiveProfile,
+    stage: CurriculumStage,
+    max_new: usize,
+) -> Vec<SessionCard> {
+    if max_new == 0 {
+        return Vec::new();
+    }
+    let mut core_q: VecDeque<&ManifestEntry> = VecDeque::new();
+    let mut vocab_q: VecDeque<&ManifestEntry> = VecDeque::new();
+    let mut grammar_q: VecDeque<&ManifestEntry> = VecDeque::new();
+
+    for entry in manifest.entries_in_stage(stage) {
+        if snapshot.is_item_learned(entry) {
+            continue;
+        }
+        match entry.kind {
+            ItemKind::Vocab => vocab_q.push_back(entry),
+            ItemKind::Grammar => grammar_q.push_back(entry),
+            ItemKind::Hiragana | ItemKind::Katakana | ItemKind::KanaDrill | ItemKind::Kanji => {
+                core_q.push_back(entry)
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(max_new);
+    if vocab_q.is_empty() && grammar_q.is_empty() {
+        while out.len() < max_new {
+            let Some(entry) = core_q.pop_front() else {
+                break;
+            };
+            out.push(SessionCard {
+                item_id: entry.id,
+                stage,
+                kind: SessionCardKind::Learn,
+                angle: RecallAngle::Standard,
+            });
+        }
+        return out;
+    }
+
+    #[derive(Clone, Copy)]
+    enum Bucket {
+        Core,
+        Vocab,
+        Grammar,
+    }
+    let mut cycle = vec![
+        Bucket::Core,
+        Bucket::Core,
+        Bucket::Vocab,
+        Bucket::Grammar,
+        Bucket::Core,
+        Bucket::Vocab,
+    ];
+    if profile.section_weakness_score(stage, SkillTrack::Grammar) >= 0.85 {
+        cycle.push(Bucket::Grammar);
+    }
+    if profile.section_weakness_score(stage, SkillTrack::ContextReading) >= 0.85 {
+        cycle.push(Bucket::Vocab);
+    }
+    if profile.section_weakness_score(stage, SkillTrack::Writing) >= 0.85 {
+        cycle.push(Bucket::Core);
+    }
+
+    let mut slot = 0usize;
+    while out.len() < max_new {
+        let primary = cycle[slot % cycle.len()];
+        slot += 1;
+        let next = match primary {
+            Bucket::Core => core_q.pop_front(),
+            Bucket::Vocab => vocab_q.pop_front(),
+            Bucket::Grammar => grammar_q.pop_front(),
+        }
+        .or_else(|| core_q.pop_front())
+        .or_else(|| vocab_q.pop_front())
+        .or_else(|| grammar_q.pop_front());
+        let Some(entry) = next else {
+            break;
+        };
+        out.push(SessionCard {
+            item_id: entry.id,
+            stage,
+            kind: SessionCardKind::Learn,
+            angle: RecallAngle::Standard,
+        });
+    }
+
+    out
+}
+
 /// Builds the silent background session queue:
-/// 1) Due FSRS reviews across unlocked stages (weakest/oldest first).
-/// 2) Extra reinforcement drills drawn from lowest-stability learned items ("practice over practice").
-/// 3) New unlearned items strictly from the earliest unlocked incomplete stage (always starting at N5,
-///    never skipping).
+/// 1) Due FSRS reviews across unlocked stages (lapses, section weakness, oldest due first).
+/// 2) Extra reinforcement drills drawn from weak sections & lowest-stability learned items
+///    ("practice over practice").
+/// 3) Interleaved new unlearned items strictly from the earliest unlocked incomplete stage
+///    (always starting at N5, never skipping).
 pub fn build_adaptive_session(
     manifest: &CurriculumManifest,
     snapshot: &ProgressSnapshot,
@@ -341,8 +492,8 @@ pub fn build_adaptive_session(
     let new_target = profile.new_items_budget(active_stage);
     let reinforce_target = profile.reinforcement_budget(active_stage);
 
-    let mut due_keys: Vec<(u32, DateTime<Utc>, CardKey, CurriculumStage)> = Vec::new();
-    let mut weak_candidates: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    let mut due_keys: Vec<(u32, u32, DateTime<Utc>, CardKey, CurriculumStage)> = Vec::new();
+    let mut weak_candidates: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
     let mut seen: HashSet<CardKey> = HashSet::new();
 
     for entry in &manifest.entries {
@@ -356,11 +507,12 @@ pub fn build_adaptive_session(
         }
         for track in tracks {
             if let Some(card) = snapshot.card(entry.id, track) {
+                let w_prio = weakness_priority(profile, entry.stage, track);
                 if card.is_due(now) {
-                    // Prioritize cards with higher lapses first, then oldest due date.
-                    due_keys.push((u32::MAX - card.lapses, card.due_at, card.key, entry.stage));
+                    due_keys.push((u32::MAX - card.lapses, w_prio, card.due_at, card.key, entry.stage));
                 } else {
                     weak_candidates.push((
+                        w_prio,
                         card.stability(),
                         u32::MAX - card.lapses,
                         card.key,
@@ -371,12 +523,12 @@ pub fn build_adaptive_session(
         }
     }
 
-    due_keys.sort_by_key(|(inv_lapses, due, key, _)| (*inv_lapses, *due, *key));
+    due_keys.sort_by_key(|(inv_lapses, w_prio, due, key, _)| (*inv_lapses, *w_prio, *due, *key));
     weak_candidates.sort_by(|a, b| {
-        a.0.partial_cmp(&b.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.1.cmp(&b.1))
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
     });
 
     let total_due_reviews = due_keys.len();
@@ -384,7 +536,7 @@ pub fn build_adaptive_session(
 
     // Reserve room for new items when available so learners always make forward progress.
     let review_cap = limit.saturating_sub(new_target.min(limit / 2));
-    for (_, _, key, stage) in due_keys.into_iter().take(review_cap) {
+    for (_, _, _, key, stage) in due_keys.into_iter().take(review_cap) {
         if seen.insert(key) {
             let angle = manifest
                 .entry_by_id(key.item_id)
@@ -402,18 +554,18 @@ pub fn build_adaptive_session(
     let queued_reviews = cards.len();
 
     // Add reinforcement drills prioritizing queued confusable twins first,
-    // then weakest/low-stability learned items.
+    // then weak sections & low-stability learned items.
     let mut reinforced = 0usize;
-    let mut confusable_candidates: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
-    let mut regular_candidates: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    let mut confusable_candidates: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    let mut regular_candidates: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
     for cand in weak_candidates {
-        if profile.confusable_queue.contains(&cand.2.item_id) {
+        if profile.confusable_queue.contains(&cand.3.item_id) {
             confusable_candidates.push(cand);
         } else {
             regular_candidates.push(cand);
         }
     }
-    for (_, _, key, stage) in confusable_candidates {
+    for (_, _, _, key, stage) in confusable_candidates {
         if reinforced >= reinforce_target || cards.len() >= review_cap + reinforce_target {
             break;
         }
@@ -439,7 +591,7 @@ pub fn build_adaptive_session(
             reinforced += 1;
         }
     }
-    for (_, _, key, stage) in regular_candidates {
+    for (_, _, _, key, stage) in regular_candidates {
         if reinforced >= reinforce_target || cards.len() >= review_cap + reinforce_target {
             break;
         }
@@ -462,26 +614,21 @@ pub fn build_adaptive_session(
         }
     }
 
-    // Append new unlearned items strictly in curriculum order starting from N5.
+    // Append interleaved new unlearned items strictly in curriculum order starting from N5.
     let mut queued_new_items = 0usize;
     for stage in CurriculumStage::ALL {
         if !snapshot.is_stage_unlocked(manifest, stage) {
             break;
         }
-        for entry in manifest.entries_in_stage(stage) {
-            if queued_new_items >= new_target || cards.len() >= limit {
-                break;
-            }
-            if !snapshot.is_item_learned(entry) {
-                cards.push(SessionCard {
-                    item_id: entry.id,
-                    stage,
-                    kind: SessionCardKind::Learn,
-                    angle: RecallAngle::Standard,
-                });
-                queued_new_items += 1;
-            }
+        let budget = new_target
+            .saturating_sub(queued_new_items)
+            .min(limit.saturating_sub(cards.len()));
+        if budget == 0 {
+            break;
         }
+        let picked = pick_interleaved_new_items(manifest, snapshot, profile, stage, budget);
+        queued_new_items += picked.len();
+        cards.extend(picked);
         if queued_new_items >= new_target || cards.len() >= limit {
             break;
         }
@@ -499,8 +646,8 @@ pub fn build_adaptive_session(
 }
 
 /// Endless "practice over practice" intensive drill builder.
-/// Draws due cards first, then weakest learned items across unlocked stages, and tops up
-/// with new unlearned items from the active unlocked stage so a drill is never empty.
+/// Draws due cards first, then weak sections / weakest learned items across unlocked stages,
+/// and tops up with interleaved new unlearned items from the active unlocked stage.
 pub fn build_intensive_drill(
     manifest: &CurriculumManifest,
     snapshot: &ProgressSnapshot,
@@ -511,8 +658,8 @@ pub fn build_intensive_drill(
     let limit = max_cards.max(6);
     let active_stage = active_unlocked_stage(manifest, snapshot);
 
-    let mut due_keys: Vec<(u32, DateTime<Utc>, CardKey, CurriculumStage)> = Vec::new();
-    let mut weak_keys: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    let mut due_keys: Vec<(u32, u32, DateTime<Utc>, CardKey, CurriculumStage)> = Vec::new();
+    let mut weak_keys: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
     let mut seen: HashSet<CardKey> = HashSet::new();
 
     for entry in &manifest.entries {
@@ -527,10 +674,12 @@ pub fn build_intensive_drill(
         tracks.push(primary);
         for track in tracks {
             if let Some(card) = snapshot.card(entry.id, track) {
+                let w_prio = weakness_priority(profile, entry.stage, track);
                 if card.is_due(now) {
-                    due_keys.push((u32::MAX - card.lapses, card.due_at, card.key, entry.stage));
+                    due_keys.push((u32::MAX - card.lapses, w_prio, card.due_at, card.key, entry.stage));
                 } else {
                     weak_keys.push((
+                        w_prio,
                         card.stability(),
                         u32::MAX - card.lapses,
                         card.key,
@@ -541,18 +690,18 @@ pub fn build_intensive_drill(
         }
     }
 
-    due_keys.sort_by_key(|(inv_lapses, due, key, _)| (*inv_lapses, *due, *key));
+    due_keys.sort_by_key(|(inv_lapses, w_prio, due, key, _)| (*inv_lapses, *w_prio, *due, *key));
     weak_keys.sort_by(|a, b| {
-        a.0.partial_cmp(&b.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.1.cmp(&b.1))
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
     });
 
     let total_due_reviews = due_keys.len();
     let mut cards: Vec<SessionCard> = Vec::new();
 
-    for (_, _, key, stage) in due_keys {
+    for (_, _, _, key, stage) in due_keys {
         if cards.len() >= limit {
             break;
         }
@@ -572,16 +721,16 @@ pub fn build_intensive_drill(
     }
     let queued_reviews = cards.len();
 
-    let mut confusable_weak: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
-    let mut regular_weak: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    let mut confusable_weak: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    let mut regular_weak: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
     for cand in weak_keys {
-        if profile.confusable_queue.contains(&cand.2.item_id) {
+        if profile.confusable_queue.contains(&cand.3.item_id) {
             confusable_weak.push(cand);
         } else {
             regular_weak.push(cand);
         }
     }
-    for (_, _, key, stage) in confusable_weak {
+    for (_, _, _, key, stage) in confusable_weak {
         if cards.len() >= limit {
             break;
         }
@@ -603,7 +752,7 @@ pub fn build_intensive_drill(
             });
         }
     }
-    for (_, _, key, stage) in regular_weak {
+    for (_, _, _, key, stage) in regular_weak {
         if cards.len() >= limit {
             break;
         }
@@ -628,20 +777,13 @@ pub fn build_intensive_drill(
             if !snapshot.is_stage_unlocked(manifest, stage) {
                 break;
             }
-            for entry in manifest.entries_in_stage(stage) {
-                if cards.len() >= limit {
-                    break;
-                }
-                if !snapshot.is_item_learned(entry) {
-                    cards.push(SessionCard {
-                        item_id: entry.id,
-                        stage,
-                        kind: SessionCardKind::Learn,
-                        angle: RecallAngle::Standard,
-                    });
-                    queued_new_items += 1;
-                }
+            let budget = limit.saturating_sub(cards.len());
+            if budget == 0 {
+                break;
             }
+            let picked = pick_interleaved_new_items(manifest, snapshot, profile, stage, budget);
+            queued_new_items += picked.len();
+            cards.extend(picked);
             if cards.len() >= limit {
                 break;
             }
@@ -659,8 +801,8 @@ pub fn build_intensive_drill(
     }
 }
 
-/// Tough weak-spot gauntlet: targets highest-lapse / lowest-stability learned items first
-/// and forces harder active-recall angles (reverse recall, peer discrimination, typed grammar).
+/// Tough weak-spot gauntlet: targets highest-lapse / weakest-section / lowest-stability learned
+/// items first and forces harder active-recall angles (reverse recall, peer discrimination, typed grammar).
 pub fn build_weak_spot_gauntlet(
     manifest: &CurriculumManifest,
     snapshot: &ProgressSnapshot,
@@ -669,7 +811,7 @@ pub fn build_weak_spot_gauntlet(
 ) -> DailySessionPlan {
     let limit = max_cards.max(6);
     let active_stage = active_unlocked_stage(manifest, snapshot);
-    let mut ranked: Vec<(u32, f32, CardKey, CurriculumStage)> = Vec::new();
+    let mut ranked: Vec<(u32, u32, f32, CardKey, CurriculumStage)> = Vec::new();
 
     for entry in &manifest.entries {
         if !snapshot.is_stage_unlocked(manifest, entry.stage) {
@@ -682,19 +824,27 @@ pub fn build_weak_spot_gauntlet(
         }
         for track in tracks {
             if let Some(card) = snapshot.card(entry.id, track) {
-                ranked.push((u32::MAX - card.lapses, card.stability(), card.key, entry.stage));
+                let w_prio = weakness_priority(profile, entry.stage, track);
+                ranked.push((
+                    u32::MAX - card.lapses,
+                    w_prio,
+                    card.stability(),
+                    card.key,
+                    entry.stage,
+                ));
             }
         }
     }
 
     ranked.sort_by(|a, b| {
         a.0.cmp(&b.0)
-            .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.3.cmp(&b.3))
     });
 
     let mut cards = Vec::new();
-    for (idx, (_, _, key, stage)) in ranked.into_iter().take(limit).enumerate() {
+    for (idx, (_, _, _, key, stage)) in ranked.into_iter().take(limit).enumerate() {
         let angle = match key.track {
             SkillTrack::Writing => RecallAngle::Standard,
             SkillTrack::Grammar => RecallAngle::GrammarProduction,

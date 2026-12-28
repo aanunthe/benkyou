@@ -40,10 +40,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install dx 0.7.12
         run: |
-          curl -fsSL "https://github.com/DioxusLabs/dioxus/releases/download/v0.7.12/dx-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/dx.tar.gz
-          tar -xzf /tmp/dx.tar.gz -C "$HOME/.cargo/bin"
+          DX_BIN_DIR="${CARGO_HOME:-$HOME/.cargo}/bin"
+          mkdir -p "$DX_BIN_DIR"
+          curl --retry 5 --retry-delay 3 --retry-all-errors -fSL "https://github.com/DioxusLabs/dioxus/releases/download/v0.7.12/dx-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/dx.tar.gz
+          tar -xzf /tmp/dx.tar.gz -C "$DX_BIN_DIR"
+          chmod +x "$DX_BIN_DIR/dx"
           rm -f /tmp/dx.tar.gz
-          dx --version
+          echo "$DX_BIN_DIR" >> "$GITHUB_PATH"
+          "$DX_BIN_DIR/dx" --version
       - name: Clippy WASM target
         run: cargo clippy -p benkyou --target wasm32-unknown-unknown --no-default-features --features web -- -D warnings
       - name: Bundle Web / Offline PWA
@@ -100,9 +104,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install dx 0.7.12
         run: |
-          curl -fsSL "https://github.com/DioxusLabs/dioxus/releases/download/v0.7.12/dx-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/dx.tar.gz
-          tar -xzf /tmp/dx.tar.gz -C "$HOME/.cargo/bin"
+          DX_BIN_DIR="${CARGO_HOME:-$HOME/.cargo}/bin"
+          mkdir -p "$DX_BIN_DIR"
+          curl --retry 5 --retry-delay 3 --retry-all-errors -fSL "https://github.com/DioxusLabs/dioxus/releases/download/v0.7.12/dx-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/dx.tar.gz
+          tar -xzf /tmp/dx.tar.gz -C "$DX_BIN_DIR"
+          chmod +x "$DX_BIN_DIR/dx"
           rm -f /tmp/dx.tar.gz
+          echo "$DX_BIN_DIR" >> "$GITHUB_PATH"
+          "$DX_BIN_DIR/dx" --version
       - name: Build, zipalign, and sign Android APK
         env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
@@ -174,9 +183,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install dx 0.7.12
         run: |
-          curl -fsSL "https://github.com/DioxusLabs/dioxus/releases/download/v0.7.12/dx-aarch64-apple-darwin.tar.gz" -o /tmp/dx.tar.gz
-          tar -xzf /tmp/dx.tar.gz -C "$HOME/.cargo/bin"
-          rm -f /tmp/dx.tar.gz
+          ARCH="$(uname -m)"
+          if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "aarch64" ]; then
+            DX_TARGET="aarch64-apple-darwin"
+          else
+            DX_TARGET="x86_64-apple-darwin"
+          fi
+          DX_BIN_DIR="${CARGO_HOME:-$HOME/.cargo}/bin"
+          mkdir -p "$DX_BIN_DIR"
+          curl --retry 5 --retry-delay 3 --retry-all-errors -fSL "https://github.com/DioxusLabs/dioxus/releases/download/v0.7.12/dx-${DX_TARGET}.zip" -o /tmp/dx.zip
+          unzip -qo /tmp/dx.zip -d "$DX_BIN_DIR"
+          chmod +x "$DX_BIN_DIR/dx"
+          rm -f /tmp/dx.zip
+          echo "$DX_BIN_DIR" >> "$GITHUB_PATH"
+          "$DX_BIN_DIR/dx" --version
+          xcodebuild -version
       - name: Build iOS .app & package unsigned .ipa
         run: |
           dx bundle --platform ios --release --package-types ios --target aarch64-apple-ios --no-default-features --features mobile --codesign false -p benkyou

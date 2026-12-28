@@ -3,7 +3,7 @@ use crate::state::{AppRoute, AppState};
 use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
-    build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet, summarize_level,
+    build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet, summarize_all_levels,
     DailySessionPlan, JlptLevel, SessionCardKind, GATE_THRESHOLD,
 };
 
@@ -47,16 +47,14 @@ pub fn DashboardView(state: AppState) -> Element {
     let intensive_plan = build_intensive_drill(&manifest, &snapshot, &adaptive, now, 30);
     let gauntlet_plan = build_weak_spot_gauntlet(&manifest, &snapshot, &adaptive, 24);
 
-    // Always progress strictly from N5 upward; never allow skipping stages.
-    let active_level = JlptLevel::ALL
-        .into_iter()
-        .find(|&lvl| {
-            let s = summarize_level(&manifest, &snapshot, lvl, now);
-            s.is_unlocked && s.readiness < GATE_THRESHOLD
-        })
-        .unwrap_or(JlptLevel::N1);
+    let level_rows = summarize_all_levels(&manifest, &snapshot, now);
 
-    let level_summary = summarize_level(&manifest, &snapshot, active_level, now);
+    // Always progress strictly from N5 upward; never allow skipping stages.
+    let level_summary = level_rows
+        .iter()
+        .find(|s| s.is_unlocked && s.readiness < GATE_THRESHOLD)
+        .unwrap_or(&level_rows[4]);
+    let active_level = level_summary.level;
     let readiness_pct = level_summary.readiness * 100.0;
     let total_f = level_summary.total_items.max(1) as f32;
     let retained_ratio = level_summary.retained_count as f32 / total_f;
@@ -90,19 +88,8 @@ pub fn DashboardView(state: AppState) -> Element {
     let has_intensive = !intensive_plan.cards.is_empty();
     let has_gauntlet = gauntlet_plan.cards.len() >= 4;
     let due_count = session_plan.quota.total_due_reviews;
-    let retained_total: usize = JlptLevel::ALL
-        .into_iter()
-        .map(|lvl| summarize_level(&manifest, &snapshot, lvl, now).retained_count)
-        .sum();
-    let in_progress_total: usize = JlptLevel::ALL
-        .into_iter()
-        .map(|lvl| summarize_level(&manifest, &snapshot, lvl, now).learning_count)
-        .sum();
-
-    let level_rows: Vec<_> = JlptLevel::ALL
-        .into_iter()
-        .map(|lvl| summarize_level(&manifest, &snapshot, lvl, now))
-        .collect();
+    let retained_total: usize = level_rows.iter().map(|ls| ls.retained_count).sum();
+    let in_progress_total: usize = level_rows.iter().map(|ls| ls.learning_count).sum();
 
     rsx! {
         div { class: "dash-grid",

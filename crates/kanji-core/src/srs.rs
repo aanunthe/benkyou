@@ -549,3 +549,115 @@ pub fn summarize_level(
         is_unlocked,
     }
 }
+
+/// Computes summaries for all 5 JLPT levels in a single pass over `manifest.entries`,
+/// preserving exact sequential stage-gating and readiness formulas.
+pub fn summarize_all_levels(
+    manifest: &CurriculumManifest,
+    snapshot: &ProgressSnapshot,
+    now: DateTime<Utc>,
+) -> [LevelSummary; 5] {
+    #[derive(Clone, Copy, Default)]
+    struct StageAcc {
+        total_items: usize,
+        retained_count: usize,
+        learning_count: usize,
+        new_count: usize,
+        due_count: usize,
+        readiness_sum: f32,
+    }
+
+    let mut accs = [StageAcc::default(); 7];
+    for e in &manifest.entries {
+        let acc = &mut accs[e.stage.order()];
+        let r = snapshot.entry_readiness(e);
+        acc.total_items += 1;
+        acc.readiness_sum += r;
+        if !snapshot.is_item_learned(e) {
+            acc.new_count += 1;
+        } else if r >= 0.85 {
+            acc.retained_count += 1;
+        } else {
+            acc.learning_count += 1;
+        }
+        if let Some(pc) = snapshot.card(e.id, e.primary_track()) {
+            if pc.is_due(now) {
+                acc.due_count += 1;
+            }
+        }
+        if e.has_writing_track() {
+            if let Some(wc) = snapshot.card(e.id, SkillTrack::Writing) {
+                if wc.is_due(now) {
+                    acc.due_count += 1;
+                }
+            }
+        }
+    }
+
+    let mut stage_readiness = [0.0f32; 7];
+    for (i, acc) in accs.iter().enumerate() {
+        stage_readiness[i] = if acc.total_items == 0 {
+            0.0
+        } else {
+            acc.readiness_sum / (acc.total_items as f32)
+        };
+    }
+
+    let mut stage_summaries: Vec<StageSummary> = Vec::with_capacity(7);
+    for stage in CurriculumStage::ALL {
+        let idx = stage.order();
+        let acc = accs[idx];
+        let unlocked_via_exam = snapshot.exam_unlocked_stages.contains(&stage);
+        let is_unlocked = unlocked_via_exam
+            || stage.prerequisite().is_none_or(|prereq| {
+                snapshot.exam_unlocked_stages.contains(&prereq)
+                    || stage_readiness[prereq.order()] >= GATE_THRESHOLD
+            });
+        stage_summaries.push(StageSummary {
+            stage,
+            total_items: acc.total_items,
+            retained_count: acc.retained_count,
+            learning_count: acc.learning_count,
+            new_count: acc.new_count,
+            due_count: acc.due_count,
+            readiness: stage_readiness[idx],
+            is_unlocked,
+            unlocked_via_exam,
+        });
+    }
+
+    JlptLevel::ALL.map(|level| {
+        let stages: Vec<StageSummary> = level
+            .stages()
+            .iter()
+            .map(|s| stage_summaries[s.order()].clone())
+            .collect();
+        let total_items: usize = stages.iter().map(|s| s.total_items).sum();
+        let retained_count: usize = stages.iter().map(|s| s.retained_count).sum();
+        let learning_count: usize = stages.iter().map(|s| s.learning_count).sum();
+        let new_count: usize = stages.iter().map(|s| s.new_count).sum();
+        let due_count: usize = stages.iter().map(|s| s.due_count).sum();
+        let weighted_sum: f32 = stages
+            .iter()
+            .map(|s| s.readiness * s.total_items as f32)
+            .sum();
+        let readiness = if total_items == 0 {
+            0.0
+        } else {
+            weighted_sum / total_items as f32
+        };
+        let is_unlocked = stages.first().map(|s| s.is_unlocked).unwrap_or(false);
+
+        LevelSummary {
+            level,
+            total_items,
+            retained_count,
+            learning_count,
+            new_count,
+            due_count,
+            readiness,
+            stages,
+            is_unlocked,
+        }
+    })
+}

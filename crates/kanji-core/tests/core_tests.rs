@@ -686,6 +686,210 @@ fn conjugation_engine_and_confusable_matrix() {
     assert!(!profile.confusable_queue.contains(&re_entry.id));
 }
 
+#[test]
+fn adaptive_interleaving_weakness_and_carryover() {
+    use kanji_core::{build_adaptive_session, AdaptiveProfile, FluencyTier, SessionCardKind};
+
+    let (manifest, _) = load_all_items();
+    let now = Utc::now();
+
+    let retain_entry = |snap: &mut ProgressSnapshot, e: &kanji_core::ManifestEntry, stab: f32, days: i64| {
+        let mut tracks = vec![e.primary_track()];
+        if e.has_writing_track() {
+            tracks.push(SkillTrack::Writing);
+        }
+        for track in tracks {
+            snap.cards.insert(
+                CardKey::new(e.id, track),
+                CardProgress {
+                    key: CardKey::new(e.id, track),
+                    learned_at: now - Duration::days(30),
+                    fsrs_state: Some(FsrsMemory {
+                        stability: stab,
+                        difficulty: 4.5,
+                    }),
+                    due_at: now + Duration::days(days),
+                    reps: 4,
+                    lapses: 0,
+                    last_reviewed_at: Some(now - Duration::days(1)),
+                },
+            );
+        }
+    };
+
+    // 1. Unlock N5Kanji via retained N5Hiragana + N5Katakana; verify mixed Kanji/Vocab/Grammar Learn batch.
+    let mut snap = ProgressSnapshot::default();
+    for stage in [CurriculumStage::N5Hiragana, CurriculumStage::N5Katakana] {
+        for e in manifest.entries_in_stage(stage) {
+            retain_entry(&mut snap, e, 24.0, 14);
+        }
+    }
+    assert!(snap.is_stage_unlocked(&manifest, CurriculumStage::N5Kanji));
+
+    let neutral = AdaptiveProfile::default();
+    let sess = build_adaptive_session(&manifest, &snap, &neutral, now, 30);
+    let learn_kinds: std::collections::HashSet<ItemKind> = sess
+        .cards
+        .iter()
+        .filter(|c| c.kind == SessionCardKind::Learn)
+        .filter_map(|c| manifest.entry_by_id(c.item_id).map(|e| e.kind))
+        .collect();
+    assert!(learn_kinds.contains(&ItemKind::Kanji), "expected Kanji in interleaved Learn batch");
+    assert!(learn_kinds.contains(&ItemKind::Vocab), "expected Vocab in interleaved Learn batch");
+    assert!(learn_kinds.contains(&ItemKind::Grammar), "expected Grammar in interleaved Learn batch");
+
+    // 2. Slow/inaccurate Grammar raises weakness score and boosts reinforcement priority above clean ContextReading.
+    let mut profile = AdaptiveProfile::default();
+    for _ in 0..4 {
+        profile.record_attempt(
+            CurriculumStage::N5Kanji,
+            SkillTrack::Grammar,
+            12_000,
+            1,
+            1,
+            ReviewRating::Again,
+        );
+        profile.record_attempt(
+            CurriculumStage::N5Kanji,
+            SkillTrack::ContextReading,
+            1_600,
+            1,
+            0,
+            ReviewRating::Good,
+        );
+    }
+    let g_weak = profile.section_weakness_score(CurriculumStage::N5Kanji, SkillTrack::Grammar);
+    let r_weak = profile.section_weakness_score(CurriculumStage::N5Kanji, SkillTrack::ContextReading);
+    assert!(g_weak > r_weak, "expected Grammar weakness ({g_weak}) > ContextReading ({r_weak})");
+
+    let n5_kanji_entries = manifest.entries_in_stage(CurriculumStage::N5Kanji);
+    let vocab_entry = n5_kanji_entries
+        .iter()
+        .copied()
+        .find(|e| e.kind == ItemKind::Vocab)
+        .expect("N5 vocab entry");
+    let grammar_entry = n5_kanji_entries
+        .iter()
+        .copied()
+        .find(|e| e.kind == ItemKind::Grammar)
+        .expect("N5 grammar entry");
+    retain_entry(&mut snap, vocab_entry, 5.0, 5);
+    retain_entry(&mut snap, grammar_entry, 5.0, 5);
+
+    let boosted_sess = build_adaptive_session(&manifest, &snap, &profile, now, 20);
+    let first_n5k_review = boosted_sess
+        .cards
+        .iter()
+        .find(|c| {
+            c.stage == CurriculumStage::N5Kanji && matches!(c.kind, SessionCardKind::Review(_))
+        })
+        .expect("expected N5Kanji reinforcement review");
+    assert_eq!(first_n5k_review.item_id, grammar_entry.id);
+    assert_eq!(first_n5k_review.kind, SessionCardKind::Review(SkillTrack::Grammar));
+
+    // 3. Cross-stage velocity carryover (no stage skipping) + immediate drop on struggle.
+    let mut profile_carry = AdaptiveProfile::default();
+    for _ in 0..5 {
+        profile_carry.record_attempt(
+            CurriculumStage::N5Hiragana,
+            SkillTrack::Writing,
+            1_500,
+            1,
+            0,
+            ReviewRating::Good,
+        );
+    }
+    assert_eq!(
+        profile_carry.stage_fluency(CurriculumStage::N5Hiragana),
+        FluencyTier::Accelerated
+    );
+    assert_eq!(
+        profile_carry.stage_fluency(CurriculumStage::N5Katakana),
+        FluencyTier::Proficient
+    );
+    let empty_snap = ProgressSnapshot::default();
+    assert!(!empty_snap.is_stage_unlocked(&manifest, CurriculumStage::N5Katakana));
+
+    for _ in 0..2 {
+        profile_carry.record_attempt(
+            CurriculumStage::N5Katakana,
+            SkillTrack::Writing,
+            9_000,
+            1,
+            2,
+            ReviewRating::Again,
+        );
+    }
+    assert_eq!(
+        profile_carry.stage_fluency(CurriculumStage::N5Katakana),
+        FluencyTier::Novice
+    );
+}
+
+#[test]
+fn summarize_all_levels_matches_summarize_level() {
+    use kanji_core::summarize_all_levels;
+
+    let (manifest, _) = load_all_items();
+    let now = Utc::now();
+
+    let empty = ProgressSnapshot::default();
+    let all_empty = summarize_all_levels(&manifest, &empty, now);
+    let expected_empty = JlptLevel::ALL.map(|l| summarize_level(&manifest, &empty, l, now));
+    assert_eq!(all_empty, expected_empty);
+
+    let mut pop = ProgressSnapshot::default();
+    for (i, e) in manifest.entries_in_stage(CurriculumStage::N5Hiragana).into_iter().enumerate() {
+        let (stab, due) = if i % 5 == 0 {
+            (2.5, now - Duration::hours(2))
+        } else {
+            (22.0, now + Duration::days(12))
+        };
+        let mut tracks = vec![e.primary_track()];
+        if e.has_writing_track() {
+            tracks.push(SkillTrack::Writing);
+        }
+        for track in tracks {
+            pop.cards.insert(
+                CardKey::new(e.id, track),
+                CardProgress {
+                    key: CardKey::new(e.id, track),
+                    learned_at: now - Duration::days(15),
+                    fsrs_state: Some(FsrsMemory {
+                        stability: stab,
+                        difficulty: 5.0,
+                    }),
+                    due_at: due,
+                    reps: 3,
+                    lapses: 0,
+                    last_reviewed_at: Some(now - Duration::days(2)),
+                },
+            );
+        }
+    }
+    for e in manifest.entries_in_stage(CurriculumStage::N5Katakana).into_iter().take(12) {
+        pop.cards.insert(
+            CardKey::new(e.id, e.primary_track()),
+            CardProgress {
+                key: CardKey::new(e.id, e.primary_track()),
+                learned_at: now - Duration::days(2),
+                fsrs_state: Some(FsrsMemory {
+                    stability: 1.5,
+                    difficulty: 5.5,
+                }),
+                due_at: now - Duration::minutes(5),
+                reps: 1,
+                lapses: 0,
+                last_reviewed_at: Some(now - Duration::days(1)),
+            },
+        );
+    }
+
+    let all_pop = summarize_all_levels(&manifest, &pop, now);
+    let expected_pop = JlptLevel::ALL.map(|l| summarize_level(&manifest, &pop, l, now));
+    assert_eq!(all_pop, expected_pop);
+}
+
 #[cfg(feature = "sqlite")]
 #[test]
 fn sqlite_store_and_json_backup_round_trip() {
