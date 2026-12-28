@@ -284,6 +284,13 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                             span { class: "jp", lang: "ja", style: "font-size: 1.5rem; font-weight: 500;", "{item.literal}" }
                                             span { class: "caption quiet", "Suggested: {suggested.label()}" }
                                         }
+                                        if let Some(note) = item
+                                            .confusable_notes
+                                            .clone()
+                                            .or_else(|| kanji_core::confusable_tip(&item.literal))
+                                        {
+                                            div { class: "caption muted", "{note}" }
+                                        }
                                         p { class: "caption quiet", style: "margin: 0;",
                                             if scaffold == WritingScaffold::BlankRecall {
                                                 "Good or Easy keeps no assistance; Again brings back guided trace."
@@ -631,6 +638,13 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                         div { class: "body-sm muted", style: "text-align: center;", "{sent.en_text}" }
                                     }
                                 }
+                                if let Some(note) = item
+                                    .confusable_notes
+                                    .clone()
+                                    .or_else(|| kanji_core::confusable_tip(&item.literal))
+                                {
+                                    div { class: "caption muted", "{note}" }
+                                }
                                 RatingButtons {
                                     intervals,
                                     suggested: Some(suggested),
@@ -727,7 +741,11 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                     if let Some(sent) = sentence {
                                         div { class: "body-sm muted", "{sent.en_text}" }
                                     }
-                                    if let Some(note) = &item.confusable_notes {
+                                    if let Some(note) = item
+                                        .confusable_notes
+                                        .clone()
+                                        .or_else(|| kanji_core::confusable_tip(&item.literal))
+                                    {
                                         div { class: "caption quiet", "{note}" }
                                     }
                                 }

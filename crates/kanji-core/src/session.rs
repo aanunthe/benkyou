@@ -133,24 +133,50 @@ pub fn build_today_session(
     }
 }
 
-/// Deterministically selects `count` distinct same-stage, same-kind distractor literals
-/// (preferring similar stroke counts for kanji) for discrimination drills.
+/// Deterministically selects `count` distinct same-kind distractor literals,
+/// prioritizing confusable lookalike twins first, then same-stage similar-stroke peers.
 pub fn build_peer_distractors(
     manifest: &CurriculumManifest,
     target: &ManifestEntry,
     count: usize,
 ) -> Vec<String> {
+    let mut out = Vec::with_capacity(count);
+
+    // Prioritize known visual confusable twins present in the manifest first.
+    for peer_lit in crate::confusables::confusable_peers(&target.literal) {
+        if out.len() >= count {
+            break;
+        }
+        if let Some(found) = manifest.entries.iter().find(|e| {
+            e.id != target.id && e.kind == target.kind && e.literal == peer_lit
+        }) {
+            if !out.contains(&found.literal) {
+                out.push(found.literal.clone());
+            }
+        }
+    }
+
+    if out.len() >= count {
+        return out;
+    }
+
     let mut peers: Vec<&ManifestEntry> = manifest
         .entries_in_stage(target.stage)
         .into_iter()
-        .filter(|e| e.id != target.id && e.kind == target.kind && e.literal != target.literal)
+        .filter(|e| {
+            e.id != target.id
+                && e.kind == target.kind
+                && e.literal != target.literal
+                && !out.contains(&e.literal)
+        })
         .collect();
 
-    if peers.len() < count {
+    if out.len() + peers.len() < count {
         for e in &manifest.entries {
             if e.id != target.id
                 && e.kind == target.kind
                 && e.literal != target.literal
+                && !out.contains(&e.literal)
                 && !peers.iter().any(|p| p.id == e.id)
             {
                 peers.push(e);
@@ -164,7 +190,6 @@ pub fn build_peer_distractors(
         (stroke_diff, hash)
     });
 
-    let mut out = Vec::with_capacity(count);
     for p in peers {
         if out.len() >= count {
             break;

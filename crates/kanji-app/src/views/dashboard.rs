@@ -146,16 +146,18 @@ pub fn DashboardView(state: AppState) -> Element {
                             "Study now ({session_count})"
                         }
                     }
-                    if has_intensive && has_gauntlet {
-                        div { class: "two-btn-row",
+                    div { class: "drill-row",
+                        if has_intensive {
                             button {
                                 r#type: "button",
-                                class: "btn",
+                                class: if has_session { "btn" } else { "btn btn-primary" },
                                 onclick: move |_| {
                                     launch_session(state, intensive_plan.clone(), active_level);
                                 },
                                 "Extra practice"
                             }
+                        }
+                        if has_gauntlet {
                             button {
                                 r#type: "button",
                                 class: "btn",
@@ -165,14 +167,13 @@ pub fn DashboardView(state: AppState) -> Element {
                                 "Weak spots"
                             }
                         }
-                    } else if has_intensive {
                         button {
                             r#type: "button",
-                            class: if has_session { "btn btn-block" } else { "btn btn-primary btn-block" },
+                            class: "btn",
                             onclick: move |_| {
-                                launch_session(state, intensive_plan.clone(), active_level);
+                                state.route.set(AppRoute::Conjugation);
                             },
-                            "Extra practice"
+                            "Conjugation"
                         }
                     }
                 }

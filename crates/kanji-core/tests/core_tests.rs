@@ -517,6 +517,140 @@ fn adaptive_timing_engine_and_no_skip_gating() {
     assert_eq!(gauntlet.cards[0].angle, RecallAngle::MeaningToReading);
 }
 
+#[test]
+fn conjugation_engine_and_confusable_matrix() {
+    use kanji_core::{
+        build_adaptive_session, build_conjugation_drill, build_peer_distractors, confusable_peers,
+        confusable_tip, conjugate, AdaptiveProfile, ConjugationForm, WordClass, LEXEME_BANK,
+    };
+
+    let find_lex = |k: &str| {
+        LEXEME_BANK
+            .iter()
+            .copied()
+            .find(|l| l.dict_kanji == k)
+            .unwrap_or_else(|| panic!("missing lexeme {k}"))
+    };
+
+    // Irregular and exception forms.
+    let kau = find_lex("買う");
+    assert_eq!(conjugate(&kau, ConjugationForm::Negative).unwrap().kana, "かわない");
+    let iku = find_lex("行く");
+    assert_eq!(conjugate(&iku, ConjugationForm::TeForm).unwrap().kana, "いって");
+    assert_eq!(conjugate(&iku, ConjugationForm::Past).unwrap().kana, "いった");
+    assert_eq!(conjugate(&iku, ConjugationForm::ConditionalTara).unwrap().kana, "いったら");
+    let aru = find_lex("ある");
+    assert_eq!(conjugate(&aru, ConjugationForm::Negative).unwrap().kana, "ない");
+    assert_eq!(conjugate(&aru, ConjugationForm::PoliteNegative).unwrap().kana, "ありません");
+    assert!(conjugate(&aru, ConjugationForm::Passive).is_none());
+    let suru = find_lex("する");
+    assert_eq!(conjugate(&suru, ConjugationForm::Potential).unwrap().kana, "できる");
+    assert_eq!(conjugate(&suru, ConjugationForm::Imperative).unwrap().alt_kana.as_deref(), Some("せよ"));
+    let kuru = find_lex("来る");
+    assert_eq!(conjugate(&kuru, ConjugationForm::Negative).unwrap().kana, "こない");
+    assert_eq!(conjugate(&kuru, ConjugationForm::Past).unwrap().kana, "きた");
+    assert_eq!(conjugate(&kuru, ConjugationForm::ConditionalBa).unwrap().kana, "くれば");
+    assert_eq!(conjugate(&kuru, ConjugationForm::CausativePassive).unwrap().kana, "こさせられる");
+    let ii = find_lex("いい");
+    assert_eq!(conjugate(&ii, ConjugationForm::Polite).unwrap().alt_kana.as_deref(), Some("よいです"));
+    assert_eq!(conjugate(&ii, ConjugationForm::Negative).unwrap().kana, "よくない");
+    assert_eq!(conjugate(&ii, ConjugationForm::Past).unwrap().kana, "よかった");
+    assert_eq!(conjugate(&ii, ConjugationForm::TeForm).unwrap().kana, "よくて");
+    assert_eq!(conjugate(&ii, ConjugationForm::ConditionalBa).unwrap().kana, "よければ");
+    let shizuka = find_lex("静か");
+    assert_eq!(conjugate(&shizuka, ConjugationForm::Negative).unwrap().kana, "しずかじゃない");
+    assert_eq!(conjugate(&shizuka, ConjugationForm::Negative).unwrap().alt_kana.as_deref(), Some("しずかではない"));
+
+    // Causative-passive contracted form for non-す godan.
+    let write_v = find_lex("書く");
+    let cp = conjugate(&write_v, ConjugationForm::CausativePassive).unwrap();
+    assert_eq!(cp.kana, "かかせられる");
+    assert_eq!(cp.alt_kana.as_deref(), Some("かかされる"));
+
+    // N5 drill strictly scopes lexemes and forms.
+    let n5_drill = build_conjugation_drill(JlptLevel::N5, 12345, 20);
+    assert_eq!(n5_drill.len(), 20);
+    assert!(n5_drill.iter().all(|p| p.level == JlptLevel::N5 && p.form.min_level() == JlptLevel::N5));
+    let sample = &n5_drill[0];
+    assert!(sample.matches_input(&sample.expected_kana));
+    assert!(sample.matches_input(&sample.expected_kanji));
+    assert!(!sample.matches_input("ぜんぜんちがう"));
+
+    // Every lexeme x applicable form produces non-empty output (except inanimate ある passive/causative).
+    for l in LEXEME_BANK {
+        for f in ConjugationForm::ALL {
+            let res = conjugate(l, f);
+            let aru_na = l.dict_kana == "ある"
+                && matches!(
+                    f,
+                    ConjugationForm::Passive
+                        | ConjugationForm::Causative
+                        | ConjugationForm::CausativePassive
+                );
+            if !f.applicable_to(l.class) || aru_na {
+                assert!(res.is_none());
+            } else {
+                let r = res.unwrap_or_else(|| panic!("missing {:?} for {}", f, l.dict_kanji));
+                assert!(!r.kanji.is_empty() && !r.kana.is_empty());
+            }
+        }
+        if l.class == WordClass::Godan {
+            assert!(l.dict_kana.ends_with(|c| "うくぐすつぬぶむる".contains(c)));
+        }
+    }
+
+    // Confusable matrix & distractor priority + adaptive queue scheduling.
+    let (manifest, _) = load_all_items();
+    let ne_entry = manifest
+        .entries_in_stage(CurriculumStage::N5Hiragana)
+        .into_iter()
+        .find(|e| e.literal == "ね")
+        .expect("hiragana ね");
+    let re_entry = manifest
+        .entries_in_stage(CurriculumStage::N5Hiragana)
+        .into_iter()
+        .find(|e| e.literal == "れ")
+        .expect("hiragana れ");
+    assert!(confusable_peers("ね").contains(&"れ"));
+    assert!(!confusable_peers("ね").contains(&"ね"));
+    assert!(confusable_tip("シ").is_some());
+    assert!(confusable_tip("微").is_some());
+    let ne_distractors = build_peer_distractors(&manifest, ne_entry, 3);
+    assert_eq!(ne_distractors[0], "れ");
+    assert!(ne_distractors.contains(&"わ".to_string()));
+
+    let now = Utc::now();
+    let mut snap = ProgressSnapshot::default();
+    for e in [ne_entry, re_entry] {
+        for track in [SkillTrack::ContextReading, SkillTrack::Writing] {
+            snap.cards.insert(
+                CardKey::new(e.id, track),
+                CardProgress {
+                    key: CardKey::new(e.id, track),
+                    learned_at: now,
+                    fsrs_state: Some(FsrsMemory {
+                        stability: 12.0,
+                        difficulty: 4.0,
+                    }),
+                    due_at: now + Duration::days(10),
+                    reps: 3,
+                    lapses: 0,
+                    last_reviewed_at: Some(now),
+                },
+            );
+        }
+    }
+    let mut profile = AdaptiveProfile::default();
+    profile.queue_confusable_twins(&manifest, &snap, ne_entry.id);
+    assert!(profile.confusable_queue.contains(&re_entry.id));
+    let sess = build_adaptive_session(&manifest, &snap, &profile, now, 20);
+    assert!(sess.cards.iter().any(|c| {
+        c.item_id == re_entry.id && c.angle == kanji_core::RecallAngle::ReadingToCharacter
+    }));
+    profile.clear_confusable_item(re_entry.id);
+    assert!(!profile.confusable_queue.contains(&re_entry.id));
+}
+
 #[cfg(feature = "sqlite")]
 #[test]
 fn sqlite_store_and_json_backup_round_trip() {

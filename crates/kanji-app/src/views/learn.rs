@@ -222,7 +222,11 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                             }
                         }
 
-                        if let Some(note) = &item.confusable_notes {
+                        if let Some(note) = item
+                            .confusable_notes
+                            .clone()
+                            .or_else(|| kanji_core::confusable_tip(&item.literal))
+                        {
                             div { class: "notice", "{note}" }
                         }
                     }
@@ -501,7 +505,11 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                         }
                     }
 
-                    if let Some(note) = &item.confusable_notes {
+                    if let Some(note) = item
+                        .confusable_notes
+                        .clone()
+                        .or_else(|| kanji_core::confusable_tip(&item.literal))
+                    {
                         div { class: "notice", "{note}" }
                     }
 

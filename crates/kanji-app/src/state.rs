@@ -23,11 +23,16 @@ pub enum AppRoute {
     Practice {
         single_item: Option<(ItemId, SkillTrack)>,
     },
+    /// Endless offline verb & adjective conjugation drill scoped to unlocked JLPT levels.
+    Conjugation,
 }
 
 impl AppRoute {
     pub fn is_focus_mode(&self) -> bool {
-        matches!(self, AppRoute::Learn { .. } | AppRoute::Practice { .. })
+        matches!(
+            self,
+            AppRoute::Learn { .. } | AppRoute::Practice { .. } | AppRoute::Conjugation
+        )
     }
 }
 
@@ -196,6 +201,14 @@ impl AppState {
 
         let mut next_adaptive = self.adaptive.read().clone();
         next_adaptive.record_attempt(stage, track, duration_ms, stroke_count, mistakes, rating);
+        if mistakes > 0 || rating == ReviewRating::Again {
+            if let Some(manifest) = self.manifest.read().as_ref() {
+                let snap = self.snapshot.read();
+                next_adaptive.queue_confusable_twins(manifest, &snap, item_id);
+            }
+        } else {
+            next_adaptive.clear_confusable_item(item_id);
+        }
 
         let store_rc = self.store.read().clone();
         {
@@ -208,6 +221,26 @@ impl AppState {
             let _ = st.save_adaptive_profile(&next_adaptive);
         }
         self.snapshot.write().cards.insert(key, updated);
+        self.adaptive.set(next_adaptive);
+    }
+
+    /// Feeds offline conjugation drill timing & accuracy silently into the local adaptive profile.
+    pub fn record_conjugation_attempt(
+        &mut self,
+        stage: CurriculumStage,
+        duration_ms: u32,
+        correct: bool,
+    ) {
+        let rating = if correct {
+            ReviewRating::Good
+        } else {
+            ReviewRating::Again
+        };
+        let mistakes = u32::from(!correct);
+        let mut next_adaptive = self.adaptive.read().clone();
+        next_adaptive.record_attempt(stage, SkillTrack::Grammar, duration_ms, 1, mistakes, rating);
+        let store_rc = self.store.read().clone();
+        let _ = store_rc.borrow_mut().save_adaptive_profile(&next_adaptive);
         self.adaptive.set(next_adaptive);
     }
 

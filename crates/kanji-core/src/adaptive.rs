@@ -1,4 +1,5 @@
-use crate::model::{CurriculumManifest, CurriculumStage, ManifestEntry, SkillTrack};
+use crate::confusables::confusable_peers;
+use crate::model::{CurriculumManifest, CurriculumStage, ItemId, ManifestEntry, SkillTrack};
 use crate::session::{DailySessionPlan, RecallAngle, SessionCard, SessionCardKind, TodayQuota};
 use crate::srs::{CardKey, CardProgress, ProgressSnapshot, ReviewRating};
 use chrono::{DateTime, Utc};
@@ -35,10 +36,46 @@ pub struct SectionTimingStats {
 pub struct AdaptiveProfile {
     pub sections: BTreeMap<String, SectionTimingStats>,
     pub total_practice_ms: u64,
+    /// Recently missed items' unlocked & learned confusable twins queued for discrimination drills.
+    #[serde(default)]
+    pub confusable_queue: Vec<ItemId>,
 }
 
 impl AdaptiveProfile {
     const EMA_ALPHA: f32 = 0.25;
+    const MAX_CONFUSABLE_QUEUE: usize = 24;
+
+    /// Schedules any unlocked, already-learned lookalike twins of `missed_item_id`.
+    pub fn queue_confusable_twins(
+        &mut self,
+        manifest: &CurriculumManifest,
+        snapshot: &ProgressSnapshot,
+        missed_item_id: ItemId,
+    ) {
+        let Some(entry) = manifest.entry_by_id(missed_item_id) else {
+            return;
+        };
+        for peer_lit in confusable_peers(&entry.literal) {
+            if let Some(peer) = manifest.entries.iter().find(|e| {
+                e.id != entry.id && e.kind == entry.kind && e.literal == peer_lit
+            }) {
+                if snapshot.is_stage_unlocked(manifest, peer.stage)
+                    && snapshot.is_item_learned(peer)
+                    && !self.confusable_queue.contains(&peer.id)
+                {
+                    if self.confusable_queue.len() >= Self::MAX_CONFUSABLE_QUEUE {
+                        self.confusable_queue.remove(0);
+                    }
+                    self.confusable_queue.push(peer.id);
+                }
+            }
+        }
+    }
+
+    /// Removes `item_id` from the lookalike reinforcement queue once answered cleanly.
+    pub fn clear_confusable_item(&mut self, item_id: ItemId) {
+        self.confusable_queue.retain(|&id| id != item_id);
+    }
 
     fn key(stage: CurriculumStage, track: SkillTrack) -> String {
         format!("{}:{}", stage.code(), track.code())
@@ -345,9 +382,45 @@ pub fn build_adaptive_session(
     }
     let queued_reviews = cards.len();
 
-    // Add reinforcement drills on weak/low-stability learned items.
+    // Add reinforcement drills prioritizing queued confusable twins first,
+    // then weakest/low-stability learned items.
     let mut reinforced = 0usize;
-    for (_, _, key, stage) in weak_candidates {
+    let mut confusable_candidates: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    let mut regular_candidates: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    for cand in weak_candidates {
+        if profile.confusable_queue.contains(&cand.2.item_id) {
+            confusable_candidates.push(cand);
+        } else {
+            regular_candidates.push(cand);
+        }
+    }
+    for (_, _, key, stage) in confusable_candidates {
+        if reinforced >= reinforce_target || cards.len() >= review_cap + reinforce_target {
+            break;
+        }
+        if cards.len() >= limit {
+            break;
+        }
+        if seen.insert(key) {
+            let angle = if key.track == SkillTrack::ContextReading {
+                RecallAngle::ReadingToCharacter
+            } else {
+                manifest
+                    .entry_by_id(key.item_id)
+                    .zip(snapshot.card(key.item_id, key.track))
+                    .map(|(e, c)| pick_recall_angle(e, c, profile))
+                    .unwrap_or(RecallAngle::Standard)
+            };
+            cards.push(SessionCard {
+                item_id: key.item_id,
+                stage,
+                kind: SessionCardKind::Review(key.track),
+                angle,
+            });
+            reinforced += 1;
+        }
+    }
+    for (_, _, key, stage) in regular_candidates {
         if reinforced >= reinforce_target || cards.len() >= review_cap + reinforce_target {
             break;
         }
@@ -480,7 +553,38 @@ pub fn build_intensive_drill(
     }
     let queued_reviews = cards.len();
 
-    for (_, _, key, stage) in weak_keys {
+    let mut confusable_weak: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    let mut regular_weak: Vec<(f32, u32, CardKey, CurriculumStage)> = Vec::new();
+    for cand in weak_keys {
+        if profile.confusable_queue.contains(&cand.2.item_id) {
+            confusable_weak.push(cand);
+        } else {
+            regular_weak.push(cand);
+        }
+    }
+    for (_, _, key, stage) in confusable_weak {
+        if cards.len() >= limit {
+            break;
+        }
+        if seen.insert(key) {
+            let angle = if key.track == SkillTrack::ContextReading {
+                RecallAngle::ReadingToCharacter
+            } else {
+                manifest
+                    .entry_by_id(key.item_id)
+                    .zip(snapshot.card(key.item_id, key.track))
+                    .map(|(e, c)| pick_recall_angle(e, c, profile))
+                    .unwrap_or(RecallAngle::Standard)
+            };
+            cards.push(SessionCard {
+                item_id: key.item_id,
+                stage,
+                kind: SessionCardKind::Review(key.track),
+                angle,
+            });
+        }
+    }
+    for (_, _, key, stage) in regular_weak {
         if cards.len() >= limit {
             break;
         }

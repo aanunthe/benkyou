@@ -3,6 +3,8 @@
 
 pub mod adaptive;
 pub mod backup;
+pub mod confusables;
+pub mod conjugation;
 pub mod exam;
 pub mod model;
 pub mod pack;
@@ -18,6 +20,11 @@ pub use adaptive::{
     AdaptiveProfile, FluencyTier, SectionTimingStats,
 };
 pub use backup::{BackupError, BackupSnapshot};
+pub use confusables::{confusable_peers, confusable_tip, ConfusableGroup, CONFUSABLE_GROUPS};
+pub use conjugation::{
+    build_conjugation_drill, conjugate, ConjugationForm, ConjugationPrompt, ConjugationResult,
+    Lexeme, WordClass, LEXEME_BANK,
+};
 pub use exam::{
     ExamAttemptRecord, ExamGrade, ExamItemResult, MasteryExamItem, MasteryExamSession,
 };

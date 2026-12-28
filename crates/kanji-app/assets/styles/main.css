@@ -1242,6 +1242,31 @@ textarea:focus-visible {
   gap: 10px;
 }
 
+.drill-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.conj-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: clamp(14px, 3vw, 22px);
+}
+
+.conj-form-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid #4E4E4E;
+  background: var(--btn-bg);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
 .prompt-center {
   text-align: center;
   display: flex;

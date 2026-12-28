@@ -6,6 +6,7 @@ mod views;
 use dioxus::prelude::*;
 use kanji_core::{CurriculumCache, JlptLevel};
 use state::{AppRoute, AppState};
+use views::conjugation::ConjugationView;
 use views::dashboard::DashboardView;
 use views::learn::LearnView;
 use views::levels::LevelsView;
@@ -105,6 +106,9 @@ fn App() -> Element {
                     },
                     AppRoute::Practice { single_item } => rsx! {
                         PracticeView { state, single_item }
+                    },
+                    AppRoute::Conjugation => rsx! {
+                        ConjugationView { state }
                     },
                 }
             }
