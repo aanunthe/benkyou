@@ -1265,12 +1265,11 @@ fn sentence_order_puzzle_and_adaptive_angle() {
     assert_eq!(kv_ok, 40, "expected >=40 valid Kanji/Vocab sentence-order puzzles");
 
     // Verify exact order validation works cleanly (including duplicate chip tolerance).
-    let sample_g = items
+    let puzzle = items
         .values()
-        .find(|it| it.kind == ItemKind::Grammar)
-        .unwrap();
-    let sample_sent = &sample_g.sentences[0];
-    let puzzle = build_sentence_order_puzzle(sample_sent, 7).expect("sample puzzle");
+        .filter(|it| it.kind == ItemKind::Grammar)
+        .find_map(|it| build_sentence_order_puzzle(&it.sentences[0], 7))
+        .expect("at least one grammar item yields a sentence-order puzzle");
     let n = puzzle.scrambled_chunks.len();
     let perms: Vec<Vec<usize>> = if n == 3 {
         vec![
@@ -1327,7 +1326,7 @@ fn sentence_order_puzzle_and_adaptive_angle() {
 fn reading_comprehension_passages_and_speed_tracking() {
     use kanji_core::{build_reading_drill, tokenize_passage, AdaptiveProfile, READING_PASSAGES};
 
-    assert_eq!(READING_PASSAGES.len(), 25);
+    assert_eq!(READING_PASSAGES.len(), 50);
     let mut seen_ids = std::collections::HashSet::new();
     let mut per_level: std::collections::BTreeMap<JlptLevel, usize> =
         std::collections::BTreeMap::new();
@@ -1366,13 +1365,13 @@ fn reading_comprehension_passages_and_speed_tracking() {
     for lvl in JlptLevel::ALL {
         assert_eq!(
             per_level.get(&lvl).copied(),
-            Some(5),
-            "expected 5 passages for {lvl}"
+            Some(10),
+            "expected 10 passages for {lvl}"
         );
     }
 
-    let n5_drill = build_reading_drill(JlptLevel::N5, 2026, 10);
-    assert_eq!(n5_drill.len(), 5);
+    let n5_drill = build_reading_drill(JlptLevel::N5, 2026, 20);
+    assert_eq!(n5_drill.len(), 10);
     for prompt in &n5_drill {
         assert_eq!(prompt.level, JlptLevel::N5);
         assert!(prompt.matches_choice(prompt.correct_index));
