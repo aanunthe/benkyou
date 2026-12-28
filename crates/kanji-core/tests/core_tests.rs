@@ -1396,6 +1396,149 @@ fn reading_comprehension_passages_and_speed_tracking() {
     assert!((prof.reading_ema_ms_per_char - 250.0).abs() < 1e-3);
 }
 
+#[test]
+fn full_corpus_stress_and_legacy_backup_compat() {
+    use kanji_core::{AdaptiveProfile, BackupSnapshot};
+
+    // 1. Compressed data pack size budget (< 5 MiB) and manifest/pack parity.
+    let manifest_bytes = fs::read(data_dir().join("manifest.bin.gz")).expect("manifest exists");
+    let manifest = decode_manifest(&manifest_bytes).expect("manifest decodes");
+    let mut total_pack_bytes = manifest_bytes.len();
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut seen_sent_ids = std::collections::HashSet::new();
+    let mut total_loaded_items = 0usize;
+    let mut total_loaded_sents = 0usize;
+    let mut total_strokes = 0usize;
+    let mut n1_empty_kanji = 0usize;
+
+    for lvl in JlptLevel::ALL {
+        let bytes = fs::read(data_dir().join(lvl.pack_filename())).expect("pack exists");
+        total_pack_bytes += bytes.len();
+        let pack = decode_pack(&bytes).expect("pack decodes");
+        let manifest_lvl_count = manifest
+            .entries
+            .iter()
+            .filter(|e| e.stage.level() == lvl)
+            .count();
+        assert_eq!(pack.items.len(), manifest_lvl_count, "manifest/pack parity mismatch for {lvl}");
+        for it in pack.items {
+            assert!(seen_ids.insert(it.id), "duplicate ItemId across packs: {:?}", it.id);
+            assert!(
+                manifest.entry_by_id(it.id).is_some(),
+                "item {:?} missing from manifest",
+                it.id
+            );
+            assert!(
+                !it.primary_meaning().trim().is_empty(),
+                "item {:?} ({}) missing primary meaning",
+                it.id,
+                it.literal
+            );
+            if matches!(it.kind, ItemKind::Vocab | ItemKind::Grammar)
+                || (it.kind == ItemKind::Kanji && it.stage != CurriculumStage::N1Kanji)
+            {
+                assert!(
+                    !it.sentences.is_empty(),
+                    "item {} ({:?}) missing contextual sentences",
+                    it.literal,
+                    it.kind
+                );
+            } else if it.kind == ItemKind::Kanji && it.sentences.is_empty() {
+                n1_empty_kanji += 1;
+            }
+            for s in &it.sentences {
+                assert!(
+                    seen_sent_ids.insert(s.id),
+                    "duplicate sentence id {} on {}",
+                    s.id,
+                    it.literal
+                );
+                total_loaded_sents += 1;
+            }
+            if it.has_writing_track() {
+                assert!(!it.strokes.is_empty(), "drawable item {} has 0 strokes", it.literal);
+                for st in &it.strokes {
+                    assert!(!st.segments.is_empty(), "stroke on {} has 0 segments", it.literal);
+                    for seg in &st.segments {
+                        for p in [seg.p0, seg.p1, seg.p2, seg.p3] {
+                            assert!(
+                                (-2000..=12900).contains(&p[0]) && (-2000..=12900).contains(&p[1]),
+                                "out-of-bounds control point {:?} on {}",
+                                p,
+                                it.literal
+                            );
+                        }
+                    }
+                    total_strokes += 1;
+                }
+            }
+            total_loaded_items += 1;
+        }
+    }
+    assert_eq!(total_loaded_items, manifest.entries.len());
+    assert_eq!(total_loaded_sents, manifest.total_sentences as usize);
+    assert!(n1_empty_kanji <= 25, "too many N1 kanji missing sentences: {n1_empty_kanji}");
+    assert!(total_strokes >= 20_000, "expected >=20k stroke vectors, got {total_strokes}");
+    assert!(
+        total_pack_bytes < 5 * 1024 * 1024,
+        "compressed data packs exceeded 5 MiB: {total_pack_bytes} bytes"
+    );
+
+    // 2. Legacy v1 backup JSON without adaptive_profile deserializes cleanly with defaults.
+    let legacy_backup_json = r#"{
+        "schema_version": 1,
+        "exported_at": "2026-12-28T00:00:00Z",
+        "plan": null,
+        "theme": "SumiDark",
+        "cards": [],
+        "review_logs": [],
+        "exam_records": [],
+        "exam_unlocked_stages": []
+    }"#;
+    let legacy_snap = BackupSnapshot::import_json(legacy_backup_json).expect("legacy backup parses");
+    assert_eq!(legacy_snap.adaptive_profile, AdaptiveProfile::default());
+
+    // 3. Legacy AdaptiveProfile JSON without new #[serde(default)] fields deserializes cleanly.
+    let legacy_adaptive_json = r#"{
+        "sections": {},
+        "total_practice_ms": 4200
+    }"#;
+    let legacy_adaptive: AdaptiveProfile =
+        serde_json::from_str(legacy_adaptive_json).expect("legacy adaptive parses");
+    assert_eq!(legacy_adaptive.total_practice_ms, 4200);
+    assert!(legacy_adaptive.confusable_queue.is_empty());
+    assert!(legacy_adaptive.conjugation_weakness.is_empty());
+    assert_eq!(legacy_adaptive.reading_samples, 0);
+    assert_eq!(legacy_adaptive.reading_total_chars, 0);
+    assert!((legacy_adaptive.reading_ema_ms_per_char - 0.0).abs() < 1e-6);
+
+    // 4. Corrupted AdaptiveProfile values are rejected by BackupSnapshot::validate().
+    let mut bad_reading = legacy_snap.clone();
+    bad_reading.adaptive_profile.reading_ema_ms_per_char = -10.0;
+    assert!(bad_reading.validate().is_err());
+
+    let mut bad_acc = legacy_snap.clone();
+    bad_acc.adaptive_profile.sections.insert(
+        "N5_HIRAGANA:writing".to_string(),
+        kanji_core::SectionTimingStats {
+            samples: 2,
+            ema_duration_ms: 1500.0,
+            ema_accuracy: 1.5,
+            fast_clean_streak: 0,
+            struggle_streak: 0,
+            total_time_ms: 3000,
+        },
+    );
+    assert!(bad_acc.validate().is_err());
+
+    let mut bad_weak = legacy_snap.clone();
+    bad_weak
+        .adaptive_profile
+        .conjugation_weakness
+        .insert("te_form".to_string(), 99);
+    assert!(bad_weak.validate().is_err());
+}
+
 #[cfg(feature = "sqlite")]
 #[test]
 fn sqlite_store_and_json_backup_round_trip() {
@@ -1451,6 +1594,7 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(parsed.theme, ThemeMode::SumiDark);
     assert_eq!(parsed.plan.as_ref().unwrap().target_level, JlptLevel::N3);
     assert_eq!(parsed.adaptive_profile.total_practice_ms, 5000); // 1800 + 3200 normalized reading equiv
+    assert_eq!(parsed.adaptive_profile.sections.len(), 2);
     assert_eq!(parsed.adaptive_profile.confusable_queue, vec![kanji_core::ItemId::new(99)]);
     assert_eq!(parsed.adaptive_profile.conjugation_weakness.get("te_form").copied(), Some(2));
     assert_eq!(parsed.adaptive_profile.conjugation_weakness.get("keigo").copied(), Some(1));
@@ -1474,6 +1618,7 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(store2.load_theme().unwrap(), ThemeMode::SumiDark);
     assert_eq!(store2.load_plan().unwrap().unwrap().target_level, JlptLevel::N3);
     assert_eq!(store2.load_adaptive_profile().unwrap().total_practice_ms, 5000); // 1800 + 3200 normalized reading equiv
+    assert_eq!(store2.load_adaptive_profile().unwrap().sections.len(), 2);
     assert_eq!(store2.load_adaptive_profile().unwrap().confusable_queue, vec![kanji_core::ItemId::new(99)]);
     assert_eq!(store2.load_adaptive_profile().unwrap().conjugation_weakness.get("te_form").copied(), Some(2));
     assert_eq!(store2.load_adaptive_profile().unwrap().conjugation_weakness.get("keigo").copied(), Some(1));

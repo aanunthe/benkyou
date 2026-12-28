@@ -75,6 +75,35 @@ impl BackupSnapshot {
                 }
             }
         }
+        for (section_key, stats) in &self.adaptive_profile.sections {
+            if !stats.ema_duration_ms.is_finite() || stats.ema_duration_ms < 0.0 {
+                return Err(BackupError::Validation(format!(
+                    "invalid adaptive ema_duration_ms for {section_key}: {}",
+                    stats.ema_duration_ms
+                )));
+            }
+            if !stats.ema_accuracy.is_finite() || !(0.0..=1.0).contains(&stats.ema_accuracy) {
+                return Err(BackupError::Validation(format!(
+                    "invalid adaptive ema_accuracy for {section_key}: {}",
+                    stats.ema_accuracy
+                )));
+            }
+        }
+        if !self.adaptive_profile.reading_ema_ms_per_char.is_finite()
+            || self.adaptive_profile.reading_ema_ms_per_char < 0.0
+        {
+            return Err(BackupError::Validation(format!(
+                "invalid reading_ema_ms_per_char: {}",
+                self.adaptive_profile.reading_ema_ms_per_char
+            )));
+        }
+        for (form_code, &count) in &self.adaptive_profile.conjugation_weakness {
+            if count > 10 {
+                return Err(BackupError::Validation(format!(
+                    "conjugation_weakness out of range for {form_code}: {count}"
+                )));
+            }
+        }
         Ok(())
     }
 }

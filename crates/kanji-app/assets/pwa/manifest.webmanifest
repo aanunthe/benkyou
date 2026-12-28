@@ -1,7 +1,7 @@
 {
   "name": "Benkyou — JLPT Kanji & Kana",
   "short_name": "Benkyou",
-  "description": "Offline pure-Rust JLPT N5-N1, Hiragana, and Katakana handwriting and contextual reading trainer.",
+  "description": "Offline pure-Rust JLPT N5-N1 kanji, kana, vocabulary, grammar, conjugation, and reading trainer.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

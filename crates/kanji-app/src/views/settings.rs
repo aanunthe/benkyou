@@ -121,14 +121,14 @@ pub fn SettingsView(mut state: AppState) -> Element {
                 }
                 if *licenses_open.read() {
                     div { class: "stack-xs caption quiet",
-                        div { "App source code: Benkyou Contributors (Apache-2.0)." }
+                        div { "App source code & original grammar, conjugation, transitivity, keigo, confusable, and reading drills: Benkyou Contributors (Apache-2.0)." }
                         div { "Stroke vectors: KanjiVG by Ulrich Apel." }
                         div { "Kanji dictionary & vocabulary: KANJIDIC2 and JMdict by the Electronic Dictionary Research and Development Group (EDRDG)." }
                         div { "Word-level furigana: JmdictFurigana by Doublevil." }
                         div { "Example sentences: Tatoeba contributors via JMdict." }
                         div { "JLPT kanji classification: Jonathan Waller JLPT lists via davidluzgouveia/kanji-data." }
                         div { "Japanese typeface: Klee One by Fontworks." }
-                        div { "Core libraries: Rust, Dioxus, FSRS-rs, kurbo, and SQLite open-source contributors." }
+                        div { "Core libraries: Rust, Dioxus, FSRS-rs, kurbo, serde, postcard, flate2, chrono, thiserror, quick-xml, and SQLite open-source contributors." }
                     }
                 }
             }
