@@ -9,6 +9,7 @@ pub mod counters;
 pub mod exam;
 pub mod model;
 pub mod nuances;
+pub mod onomatopoeia;
 pub mod pack;
 pub mod planner;
 pub mod radicals;
@@ -46,6 +47,9 @@ pub use model::{
 };
 pub use nuances::{
     build_nuance_drill_adaptive, NuanceEntry, NuanceKind, NuancePrompt, NUANCE_BANK,
+};
+pub use onomatopoeia::{
+    build_mimetic_drill_adaptive, MimeticEntry, MimeticKind, MimeticPrompt, MIMETIC_BANK,
 };
 pub use pack::{
     decode_manifest, decode_pack, encode_manifest, encode_pack, CurriculumCache, PackError,

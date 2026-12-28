@@ -1738,6 +1738,66 @@ fn nuances_homophones_and_synonyms_drill_scoping() {
 }
 
 #[test]
+fn onomatopoeia_mimetics_drill_scoping_and_uniqueness() {
+    use kanji_core::{build_mimetic_drill_adaptive, MimeticKind, MIMETIC_BANK};
+
+    assert!(
+        MIMETIC_BANK.len() >= 80,
+        "expected >=80 mimetic entries, got {}",
+        MIMETIC_BANK.len()
+    );
+    let mut ids = std::collections::HashSet::new();
+    let mut words = std::collections::HashSet::new();
+    let mut kind_counts = [0usize; 4];
+    for e in MIMETIC_BANK {
+        assert!(ids.insert(e.id), "duplicate mimetic id: {}", e.id);
+        assert!(words.insert(e.word), "duplicate mimetic word: {}", e.word);
+        assert!(e.cloze_jp.contains("＿＿"), "missing blank in {}", e.id);
+        assert!(!e.meaning.trim().is_empty() && !e.cloze_en.trim().is_empty() && !e.note.trim().is_empty());
+        assert_ne!(e.word, e.near_miss, "identical near_miss on {}", e.id);
+        assert_ne!(e.level, JlptLevel::N5, "mimetics bank starts at N4");
+        let ki = match e.kind {
+            MimeticKind::Giongo => 0,
+            MimeticKind::Giseigo => 1,
+            MimeticKind::Gitaigo => 2,
+            MimeticKind::Gijougo => 3,
+        };
+        kind_counts[ki] += 1;
+    }
+    assert!(kind_counts.iter().all(|&c| c >= 10), "expected >=10 per mimetic kind: {kind_counts:?}");
+
+    let empty = std::collections::BTreeMap::new();
+    assert!(build_mimetic_drill_adaptive(JlptLevel::N5, 1, 0, &empty).is_empty());
+    let n5 = build_mimetic_drill_adaptive(JlptLevel::N5, 99, 100, &empty);
+    assert!(n5.iter().all(|p| p.level == JlptLevel::N4));
+    for p in &n5 {
+        let mut uniq = std::collections::HashSet::new();
+        for c in &p.choices {
+            assert!(uniq.insert(c.as_str()), "duplicate choice in {}", p.id);
+        }
+        assert!(p.matches_choice(p.correct_index));
+        assert!(!p.matches_choice((p.correct_index + 1) % 4));
+        assert_eq!(p.choices[p.correct_index], p.expected);
+    }
+
+    let mut weak = std::collections::BTreeMap::new();
+    weak.insert(MimeticKind::Gijougo.code().to_string(), 8);
+    let mut base_gijou = 0usize;
+    let mut boost_gijou = 0usize;
+    for s in 1..=20u64 {
+        base_gijou += build_mimetic_drill_adaptive(JlptLevel::N2, s * 59, 16, &empty)
+            .iter()
+            .filter(|p| p.kind == MimeticKind::Gijougo)
+            .count();
+        boost_gijou += build_mimetic_drill_adaptive(JlptLevel::N2, s * 59, 16, &weak)
+            .iter()
+            .filter(|p| p.kind == MimeticKind::Gijougo)
+            .count();
+    }
+    assert!(boost_gijou > base_gijou, "expected gijougo boost: {boost_gijou} vs {base_gijou}");
+}
+
+#[test]
 fn full_corpus_stress_and_legacy_backup_compat() {
     use kanji_core::{AdaptiveProfile, BackupSnapshot};
 
