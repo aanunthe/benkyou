@@ -48,7 +48,7 @@ impl AdaptiveProfile {
         let clamped = duration_ms.clamp(400, 120_000) as f32;
         match track {
             SkillTrack::Writing => clamped / (stroke_count.max(1) as f32),
-            SkillTrack::ContextReading => clamped,
+            SkillTrack::ContextReading | SkillTrack::Grammar => clamped,
         }
     }
 
@@ -56,6 +56,7 @@ impl AdaptiveProfile {
         match track {
             SkillTrack::Writing => norm_ms <= 2200.0,
             SkillTrack::ContextReading => norm_ms <= 3200.0,
+            SkillTrack::Grammar => norm_ms <= 3500.0,
         }
     }
 
@@ -63,6 +64,7 @@ impl AdaptiveProfile {
         match track {
             SkillTrack::Writing => norm_ms <= 1800.0,
             SkillTrack::ContextReading => norm_ms <= 2600.0,
+            SkillTrack::Grammar => norm_ms <= 2800.0,
         }
     }
 
@@ -70,6 +72,7 @@ impl AdaptiveProfile {
         match track {
             SkillTrack::Writing => norm_ms >= 5200.0,
             SkillTrack::ContextReading => norm_ms >= 8500.0,
+            SkillTrack::Grammar => norm_ms >= 9500.0,
         }
     }
 
@@ -126,42 +129,39 @@ impl AdaptiveProfile {
     pub fn stage_fluency(&self, stage: CurriculumStage) -> FluencyTier {
         let w = self.section_stats(stage, SkillTrack::Writing);
         let r = self.section_stats(stage, SkillTrack::ContextReading);
+        let g = self.section_stats(stage, SkillTrack::Grammar);
 
-        let total_samples = w.map_or(0, |s| s.samples) + r.map_or(0, |s| s.samples);
+        let total_samples = w.map_or(0, |s| s.samples)
+            + r.map_or(0, |s| s.samples)
+            + g.map_or(0, |s| s.samples);
         if total_samples == 0 {
             return FluencyTier::Steady;
         }
 
         let weighted_acc_num = w.map_or(0.0, |s| s.ema_accuracy * s.samples as f32)
-            + r.map_or(0.0, |s| s.ema_accuracy * s.samples as f32);
+            + r.map_or(0.0, |s| s.ema_accuracy * s.samples as f32)
+            + g.map_or(0.0, |s| s.ema_accuracy * s.samples as f32);
         let avg_acc = weighted_acc_num / (total_samples as f32);
         let max_fast_streak = w
             .map_or(0, |s| s.fast_clean_streak)
-            .max(r.map_or(0, |s| s.fast_clean_streak));
+            .max(r.map_or(0, |s| s.fast_clean_streak))
+            .max(g.map_or(0, |s| s.fast_clean_streak));
         let max_struggle_streak = w
             .map_or(0, |s| s.struggle_streak)
-            .max(r.map_or(0, |s| s.struggle_streak));
+            .max(r.map_or(0, |s| s.struggle_streak))
+            .max(g.map_or(0, |s| s.struggle_streak));
 
-        let fast_all = match (w, r) {
-            (Some(ws), Some(rs)) => {
-                ws.ema_duration_ms <= 2200.0 && rs.ema_duration_ms <= 3200.0
-            }
-            (Some(ws), None) => ws.ema_duration_ms <= 2200.0,
-            (None, Some(rs)) => rs.ema_duration_ms <= 3200.0,
-            (None, None) => false,
-        };
-        let prof_speed = match (w, r) {
-            (Some(ws), Some(rs)) => {
-                ws.ema_duration_ms <= 3400.0 && rs.ema_duration_ms <= 5000.0
-            }
-            (Some(ws), None) => ws.ema_duration_ms <= 3400.0,
-            (None, Some(rs)) => rs.ema_duration_ms <= 5000.0,
-            (None, None) => false,
-        };
+        let fast_all = w.is_none_or(|s| s.ema_duration_ms <= 2200.0)
+            && r.is_none_or(|s| s.ema_duration_ms <= 3200.0)
+            && g.is_none_or(|s| s.ema_duration_ms <= 3500.0);
+        let prof_speed = w.is_none_or(|s| s.ema_duration_ms <= 3400.0)
+            && r.is_none_or(|s| s.ema_duration_ms <= 5000.0)
+            && g.is_none_or(|s| s.ema_duration_ms <= 5500.0);
         let any_slow = w.is_some_and(|s| Self::is_slow_threshold(SkillTrack::Writing, s.ema_duration_ms))
             || r.is_some_and(|s| {
                 Self::is_slow_threshold(SkillTrack::ContextReading, s.ema_duration_ms)
-            });
+            })
+            || g.is_some_and(|s| Self::is_slow_threshold(SkillTrack::Grammar, s.ema_duration_ms));
 
         if total_samples >= 4 && avg_acc >= 0.90 && max_fast_streak >= 4 && fast_all {
             FluencyTier::Accelerated
@@ -259,12 +259,12 @@ pub fn build_adaptive_session(
         if !snapshot.is_stage_unlocked(manifest, entry.stage) {
             continue;
         }
-        let tracks: &[SkillTrack] = if entry.has_writing_track() {
-            &[SkillTrack::ContextReading, SkillTrack::Writing]
-        } else {
-            &[SkillTrack::ContextReading]
-        };
-        for &track in tracks {
+        let primary = entry.primary_track();
+        let mut tracks = vec![primary];
+        if entry.has_writing_track() {
+            tracks.push(SkillTrack::Writing);
+        }
+        for track in tracks {
             if let Some(card) = snapshot.card(entry.id, track) {
                 if card.is_due(now) {
                     // Prioritize cards with higher lapses first, then oldest due date.
@@ -380,12 +380,13 @@ pub fn build_intensive_drill(
         if !snapshot.is_stage_unlocked(manifest, entry.stage) {
             continue;
         }
-        let tracks: &[SkillTrack] = if entry.has_writing_track() {
-            &[SkillTrack::Writing, SkillTrack::ContextReading]
-        } else {
-            &[SkillTrack::ContextReading]
-        };
-        for &track in tracks {
+        let primary = entry.primary_track();
+        let mut tracks = Vec::with_capacity(2);
+        if entry.has_writing_track() {
+            tracks.push(SkillTrack::Writing);
+        }
+        tracks.push(primary);
+        for track in tracks {
             if let Some(card) = snapshot.card(entry.id, track) {
                 if card.is_due(now) {
                     due_keys.push((u32::MAX - card.lapses, card.due_at, card.key, entry.stage));

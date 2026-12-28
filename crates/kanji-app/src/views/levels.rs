@@ -103,55 +103,118 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                     "Reach 80% in {prereq_label} to unlock this stage."
                                 }
                             } else {
-                                div { class: "char-grid",
-                                    for entry in filtered.iter().take(120) {
-                                        {
-                                            let r = snapshot.entry_readiness(entry);
-                                            let cls = if r >= 0.85 {
-                                                "char-cell retained"
-                                            } else if r > 0.0 {
-                                                "char-cell learning"
-                                            } else {
-                                                "char-cell"
-                                            };
-                                            let item_id = entry.id;
-                                            let is_learned = snapshot.is_item_learned(entry);
-                                            let has_w = entry.has_writing_track();
-                                            rsx! {
-                                                button {
-                                                    key: "{entry.id.raw()}",
-                                                    r#type: "button",
-                                                    class: cls,
-                                                    onclick: move |_| {
-                                                        state.ensure_pack_async(stage.level());
-                                                        if is_learned {
-                                                            state.route.set(AppRoute::Practice {
-                                                                single_item: Some((
-                                                                    item_id,
-                                                                    if has_w {
-                                                                        kanji_core::SkillTrack::Writing
-                                                                    } else {
-                                                                        kanji_core::SkillTrack::ContextReading
-                                                                    },
-                                                                )),
-                                                            });
+                                {
+                                    let char_items: Vec<_> = filtered
+                                        .iter()
+                                        .filter(|e| e.kind != kanji_core::ItemKind::Grammar)
+                                        .cloned()
+                                        .collect();
+                                    let grammar_items: Vec<_> = filtered
+                                        .iter()
+                                        .filter(|e| e.kind == kanji_core::ItemKind::Grammar)
+                                        .cloned()
+                                        .collect();
+                                    rsx! {
+                                        if !char_items.is_empty() {
+                                            div { class: "char-grid",
+                                                for entry in char_items.iter().take(120) {
+                                                    {
+                                                        let r = snapshot.entry_readiness(entry);
+                                                        let cls = if r >= 0.85 {
+                                                            "char-cell retained"
+                                                        } else if r > 0.0 {
+                                                            "char-cell learning"
                                                         } else {
-                                                            state.route.set(AppRoute::Learn {
-                                                                item_id,
-                                                                in_session: false,
-                                                            });
+                                                            "char-cell"
+                                                        };
+                                                        let item_id = entry.id;
+                                                        let is_learned = snapshot.is_item_learned(entry);
+                                                        let has_w = entry.has_writing_track();
+                                                        let primary_t = entry.primary_track();
+                                                        rsx! {
+                                                            button {
+                                                                key: "{entry.id.raw()}",
+                                                                r#type: "button",
+                                                                class: cls,
+                                                                onclick: move |_| {
+                                                                    state.ensure_pack_async(stage.level());
+                                                                    if is_learned {
+                                                                        state.route.set(AppRoute::Practice {
+                                                                            single_item: Some((
+                                                                                item_id,
+                                                                                if has_w {
+                                                                                    kanji_core::SkillTrack::Writing
+                                                                                } else {
+                                                                                    primary_t
+                                                                                },
+                                                                            )),
+                                                                        });
+                                                                    } else {
+                                                                        state.route.set(AppRoute::Learn {
+                                                                            item_id,
+                                                                            in_session: false,
+                                                                        });
+                                                                    }
+                                                                },
+                                                                span { class: "glyph", lang: "ja", "{entry.literal}" }
+                                                                span { class: "sub", "{entry.primary_reading}" }
+                                                            }
                                                         }
-                                                    },
-                                                    span { class: "glyph", lang: "ja", "{entry.literal}" }
-                                                    span { class: "sub", "{entry.primary_reading}" }
+                                                    }
+                                                }
+                                            }
+                                            if char_items.len() > 120 {
+                                                div { class: "caption quiet",
+                                                    "Showing 120 of {char_items.len()} characters. Search above to narrow down."
                                                 }
                                             }
                                         }
-                                    }
-                                }
-                                if filtered.len() > 120 {
-                                    div { class: "caption quiet",
-                                        "Showing 120 of {filtered.len()} items. Search above to narrow down."
+                                        if !grammar_items.is_empty() {
+                                            div { class: "stack-xs", style: "margin-top: 8px;",
+                                                h3 { class: "section-heading", "Grammar ({grammar_items.len()})" }
+                                                div { class: "grammar-list",
+                                                    for entry in grammar_items.iter() {
+                                                        {
+                                                            let r = snapshot.entry_readiness(entry);
+                                                            let cls = if r >= 0.85 {
+                                                                "grammar-row retained"
+                                                            } else if r > 0.0 {
+                                                                "grammar-row learning"
+                                                            } else {
+                                                                "grammar-row"
+                                                            };
+                                                            let item_id = entry.id;
+                                                            let is_learned = snapshot.is_item_learned(entry);
+                                                            rsx! {
+                                                                button {
+                                                                    key: "{entry.id.raw()}",
+                                                                    r#type: "button",
+                                                                    class: cls,
+                                                                    onclick: move |_| {
+                                                                        state.ensure_pack_async(stage.level());
+                                                                        if is_learned {
+                                                                            state.route.set(AppRoute::Practice {
+                                                                                single_item: Some((
+                                                                                    item_id,
+                                                                                    kanji_core::SkillTrack::Grammar,
+                                                                                )),
+                                                                            });
+                                                                        } else {
+                                                                            state.route.set(AppRoute::Learn {
+                                                                                item_id,
+                                                                                in_session: false,
+                                                                            });
+                                                                        }
+                                                                    },
+                                                                    span { class: "jp", lang: "ja", style: "font-weight: 600;", "{entry.literal}" }
+                                                                    span { class: "caption muted", "{entry.primary_meaning}" }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

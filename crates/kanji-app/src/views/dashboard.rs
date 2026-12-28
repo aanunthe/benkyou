@@ -66,7 +66,7 @@ pub fn DashboardView(state: AppState) -> Element {
         let k = &level_summary.stages[1];
         let j = &level_summary.stages[2];
         format!(
-            "{}/{} hiragana, {}/{} katakana, {}/{} kanji retained",
+            "{}/{} hiragana, {}/{} katakana, {}/{} kanji & grammar retained",
             h.retained_count,
             h.total_items,
             k.retained_count,

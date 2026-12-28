@@ -108,9 +108,9 @@ impl AppState {
     pub fn complete_learn(&mut self, item: &StudyItem) {
         let now = Utc::now();
         let mut to_upsert = Vec::with_capacity(2);
-        let r_key = CardKey::new(item.id, SkillTrack::ContextReading);
-        if !self.snapshot.read().cards.contains_key(&r_key) {
-            to_upsert.push(CardProgress::newly_learned(r_key, now));
+        let p_key = CardKey::new(item.id, item.primary_track());
+        if !self.snapshot.read().cards.contains_key(&p_key) {
+            to_upsert.push(CardProgress::newly_learned(p_key, now));
         }
         if item.has_writing_track() {
             let w_key = CardKey::new(item.id, SkillTrack::Writing);

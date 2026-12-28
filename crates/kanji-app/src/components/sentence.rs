@@ -6,6 +6,9 @@ pub struct ContextualSentenceViewProps {
     pub sentence: ContextualSentence,
     /// When false, target token's reading/gloss are suppressed in the popover so the test isn't spoiled.
     pub reveal_target: bool,
+    /// When true and `reveal_target` is false, replaces the target token text with a blank (`＿＿＿`).
+    #[props(default = false)]
+    pub blank_target: bool,
 }
 
 #[component]
@@ -50,7 +53,11 @@ pub fn ContextualSentenceView(props: ContextualSentenceViewProps) -> Element {
                                         selected_idx.set(Some(idx));
                                     }
                                 },
-                                "{tok.surface}"
+                                if is_target && props.blank_target && !props.reveal_target {
+                                    "＿＿＿"
+                                } else {
+                                    "{tok.surface}"
+                                }
                             }
                         }
                     }

@@ -46,9 +46,9 @@ pub fn build_today_session(
 ) -> DailySessionPlan {
     let mut due_keys: Vec<(DateTime<Utc>, CardKey, CurriculumStage)> = Vec::new();
     for entry in &manifest.entries {
-        if let Some(rc) = snapshot.card(entry.id, SkillTrack::ContextReading) {
-            if rc.is_due(now) {
-                due_keys.push((rc.due_at, rc.key, entry.stage));
+        if let Some(pc) = snapshot.card(entry.id, entry.primary_track()) {
+            if pc.is_due(now) {
+                due_keys.push((pc.due_at, pc.key, entry.stage));
             }
         }
         if entry.has_writing_track() {

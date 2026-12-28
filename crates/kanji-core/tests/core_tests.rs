@@ -250,6 +250,34 @@ fn real_kanjivg_stroke_matcher_and_pack_integrity() {
     assert_eq!(count_kind(CurriculumStage::N2Kanji, ItemKind::Kanji), 367);
     assert_eq!(count_kind(CurriculumStage::N1Kanji, ItemKind::Kanji), 1232);
 
+    // Verify open-source JLPT N5-N1 grammar curriculum (160 items, 2 cloze examples each).
+    let grammar_count = manifest
+        .entries
+        .iter()
+        .filter(|e| e.kind == ItemKind::Grammar)
+        .count();
+    assert!(grammar_count >= 150, "expected >=150 grammar items, got {grammar_count}");
+    let grammar_samples: Vec<_> = items
+        .values()
+        .filter(|it| it.kind == ItemKind::Grammar)
+        .collect();
+    assert_eq!(grammar_samples.len(), grammar_count);
+    for g in &grammar_samples {
+        assert!(!g.has_writing_track(), "grammar {} must not have writing track", g.literal);
+        assert_eq!(g.primary_track(), SkillTrack::Grammar);
+        assert!(g.formation.is_some(), "grammar {} missing formation", g.literal);
+        assert_eq!(g.distractors.len(), 3, "grammar {} needs 3 distractors", g.literal);
+        assert_eq!(g.sentences.len(), 2, "grammar {} needs 2 examples", g.literal);
+        for s in &g.sentences {
+            assert!(
+                s.tokens.iter().any(|t| t.is_target),
+                "grammar {} sentence missing cloze target token",
+                g.literal
+            );
+            assert!(!s.en_text.is_empty(), "grammar {} missing English translation", g.literal);
+        }
+    }
+
     let targets = [
         ("N5Kanji", "一"),
         ("N5Kanji", "日"),

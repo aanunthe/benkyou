@@ -211,6 +211,8 @@ pub fn build_kana_items(
             strokes,
             sentences: vec![sentence],
             confusable_notes: spec.note.map(str::to_string),
+            formation: None,
+            distractors: Vec::new(),
             order_index: order_hira,
         });
         order_hira += 1;
@@ -265,6 +267,8 @@ pub fn build_kana_items(
             strokes,
             sentences: vec![sentence],
             confusable_notes: spec.note.map(str::to_string),
+            formation: None,
+            distractors: Vec::new(),
             order_index: order_kata,
         });
         order_kata += 1;
@@ -356,6 +360,8 @@ fn build_mark_item(
             is_compound_fallback: true,
         }],
         confusable_notes: Some(note.to_string()),
+        formation: None,
+        distractors: Vec::new(),
         order_index,
     }
 }
@@ -426,6 +432,8 @@ fn build_drill_item(
             is_compound_fallback: false,
         }],
         confusable_notes: Some(drill.note.to_string()),
+        formation: None,
+        distractors: Vec::new(),
         order_index,
     }
 }

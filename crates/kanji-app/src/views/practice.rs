@@ -19,6 +19,8 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
     let mut reading_input = use_signal(String::new);
     let mut revealed = use_signal(|| false);
     let mut check_status = use_signal(|| Option::<bool>::None);
+    let mut grammar_type_mode = use_signal(|| false);
+    let mut picked_choice = use_signal(|| Option::<String>::None);
     let mut card_sig = use_signal(String::new);
     let mut card_started_at = use_signal(Utc::now);
 
@@ -89,6 +91,8 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
         reading_input.set(String::new());
         revealed.set(false);
         check_status.set(None);
+        grammar_type_mode.set(false);
+        picked_choice.set(None);
         card_started_at.set(Utc::now());
     }
 
@@ -292,6 +296,158 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                             on_rate: move |r| advance(r, *mistakes.read()),
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if track == SkillTrack::Grammar {
+                // Interactive JLPT Grammar Cloze drill (4 choices OR romaji/kana typing)
+                {
+                    let sentence = item.sentences.first().cloned();
+                    let expected_answer = sentence
+                        .as_ref()
+                        .map(|s| s.target_reading.clone())
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or_else(|| item.primary_reading());
+                    let preview_kana = romaji_to_hiragana(&reading_input.read());
+                    let exp_for_submit = expected_answer.clone();
+                    let is_rev = *revealed.read();
+                    let is_typing = *grammar_type_mode.read();
+                    let chosen_opt = picked_choice.read().clone();
+                    let suggested = match *check_status.read() {
+                        Some(true) => ReviewRating::Good,
+                        Some(false) => ReviewRating::Again,
+                        None => ReviewRating::Good,
+                    };
+
+                    let mut choices: Vec<String> = vec![expected_answer.clone()];
+                    for d in &item.distractors {
+                        if d != &expected_answer && !choices.contains(d) && choices.len() < 4 {
+                            choices.push(d.clone());
+                        }
+                    }
+                    if choices.len() > 1 {
+                        let rot = (item.id.raw() as usize) % choices.len();
+                        choices.rotate_left(rot);
+                    }
+
+                    rsx! {
+                        div { class: "stack-md",
+                            div { class: "prompt-center",
+                                span { class: "scaffold-pill", "Grammar cloze" }
+                                if let Some(sent) = &sentence {
+                                    p { class: "body-sm muted", style: "margin: 6px 0 0;",
+                                        "{sent.en_text}"
+                                    }
+                                }
+                            }
+
+                            if let Some(sent) = sentence.clone() {
+                                ContextualSentenceView {
+                                    sentence: sent,
+                                    reveal_target: is_rev,
+                                    blank_target: true,
+                                }
+                            } else {
+                                div { class: "sentence-block jp", lang: "ja", "{item.literal}" }
+                            }
+
+                            if !is_rev {
+                                if !is_typing {
+                                    div { class: "grammar-choices",
+                                        for opt in choices.iter() {
+                                            {
+                                                let opt_click = opt.clone();
+                                                let exp_click = expected_answer.clone();
+                                                rsx! {
+                                                    button {
+                                                        key: "{opt}",
+                                                        r#type: "button",
+                                                        class: "grammar-choice-btn jp",
+                                                        lang: "ja",
+                                                        onclick: move |_| {
+                                                            let ok = opt_click == exp_click;
+                                                            picked_choice.set(Some(opt_click.clone()));
+                                                            check_status.set(Some(ok));
+                                                            revealed.set(true);
+                                                        },
+                                                        "{opt}"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    button {
+                                        r#type: "button",
+                                        class: "btn-text",
+                                        style: "align-self: center;",
+                                        onclick: move |_| grammar_type_mode.set(true),
+                                        "Type answer instead"
+                                    }
+                                } else {
+                                    form {
+                                        class: "stack-sm",
+                                        onsubmit: move |e| {
+                                            e.prevent_default();
+                                            let ok = reading_matches(&reading_input.read(), &exp_for_submit);
+                                            check_status.set(Some(ok));
+                                            revealed.set(true);
+                                        },
+                                        input {
+                                            class: "input jp",
+                                            placeholder: "Romaji or kana",
+                                            value: "{reading_input}",
+                                            oninput: move |e| reading_input.set(e.value()),
+                                        }
+                                        if !reading_input.read().is_empty() {
+                                            div { class: "caption muted jp", lang: "ja", "{preview_kana}" }
+                                        }
+                                        button { r#type: "submit", class: "btn btn-primary btn-block", "Check" }
+                                        button {
+                                            r#type: "button",
+                                            class: "btn-text",
+                                            style: "align-self: center;",
+                                            onclick: move |_| grammar_type_mode.set(false),
+                                            "Show choices"
+                                        }
+                                    }
+                                }
+                            } else {
+                                if let Some(ok) = *check_status.read() {
+                                    div {
+                                        class: if ok { "notice ok" } else { "notice error" },
+                                        if ok {
+                                            "Correct: {expected_answer}"
+                                        } else if let Some(picked) = &chosen_opt {
+                                            "Selected {picked}. Expected {expected_answer}."
+                                        } else {
+                                            "Entered {preview_kana}. Expected {expected_answer}."
+                                        }
+                                    }
+                                }
+                                div { class: "stack-xs",
+                                    div { class: "row-line",
+                                        strong { class: "jp", lang: "ja", style: "font-size: 1.25rem;", "{item.literal}" }
+                                        span { class: "body-sm muted", "{item.primary_meaning()}" }
+                                    }
+                                    if let Some(formation) = &item.formation {
+                                        div { class: "formation-box",
+                                            span { class: "caption quiet", "Pattern" }
+                                            div { class: "jp", lang: "ja", style: "font-weight: 600; color: var(--ink);", "{formation}" }
+                                        }
+                                    }
+                                    if let Some(note) = &item.confusable_notes {
+                                        div { class: "caption muted", "{note}" }
+                                    }
+                                }
+                                RatingButtons {
+                                    intervals,
+                                    suggested: Some(suggested),
+                                    on_rate: move |r| {
+                                        let m = u32::from(matches!(*check_status.read(), Some(false)));
+                                        advance(r, m);
+                                    },
                                 }
                             }
                         }

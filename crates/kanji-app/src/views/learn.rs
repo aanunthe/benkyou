@@ -48,7 +48,7 @@ fn advance_from_learn(
         } else {
             state.active_session.set(None);
             state.route.set(AppRoute::Practice {
-                single_item: Some((item.id, SkillTrack::ContextReading)),
+                single_item: Some((item.id, item.primary_track())),
             });
         }
     } else {
@@ -58,7 +58,7 @@ fn advance_from_learn(
                 if item.has_writing_track() && !graduate_writing {
                     SkillTrack::Writing
                 } else {
-                    SkillTrack::ContextReading
+                    item.primary_track()
                 },
             )),
         });
@@ -491,6 +491,13 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    if let Some(formation) = &item.formation {
+                        div { class: "formation-box",
+                            span { class: "caption quiet", "Pattern" }
+                            div { class: "jp", lang: "ja", style: "font-weight: 600; color: var(--ink);", "{formation}" }
                         }
                     }
 

@@ -1,3 +1,4 @@
+mod grammar_curriculum;
 mod jlpt;
 mod kana_curriculum;
 mod kanjidic;
@@ -141,11 +142,22 @@ fn run() -> Result<(), String> {
                 strokes: kvg_entry.strokes.clone(),
                 sentences: sents,
                 confusable_notes: None,
+                formation: None,
+                distractors: Vec::new(),
                 order_index: order_idx,
             };
             order_idx += 1;
             items_by_level.get_mut(&lvl).unwrap().push(item);
         }
+    }
+
+    let grammar_items = grammar_curriculum::build_grammar_items(&mut next_id, &mut next_sent_id)?;
+    println!(
+        "    built {} originally authored JLPT N5-N1 grammar items",
+        grammar_items.len()
+    );
+    for (lvl, item) in grammar_items {
+        items_by_level.get_mut(&lvl).unwrap().push(item);
     }
 
     if !missing_strokes.is_empty() {

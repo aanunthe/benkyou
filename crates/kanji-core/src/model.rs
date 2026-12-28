@@ -211,12 +211,22 @@ pub enum ItemKind {
     /// Reading/discrimination drill (dakuten, handakuten, yoon, sokuon, confusable pairs) in real words.
     KanaDrill,
     Kanji,
+    /// Contextual JLPT grammar pattern & particle cloze drill.
+    Grammar,
 }
 
 impl ItemKind {
-    /// KanaDrill items test contextual reading/discrimination rather than full-word canvas drawing.
+    /// Only single-character Hiragana, Katakana, and Kanji items have a stroke-writing track.
     pub fn has_writing_track(self) -> bool {
-        !matches!(self, ItemKind::KanaDrill)
+        matches!(self, ItemKind::Hiragana | ItemKind::Katakana | ItemKind::Kanji)
+    }
+
+    /// Primary non-writing recall track for this item kind.
+    pub fn primary_track(self) -> SkillTrack {
+        match self {
+            ItemKind::Grammar => SkillTrack::Grammar,
+            _ => SkillTrack::ContextReading,
+        }
     }
 }
 
@@ -225,6 +235,7 @@ impl ItemKind {
 pub enum SkillTrack {
     Writing,
     ContextReading,
+    Grammar,
 }
 
 impl SkillTrack {
@@ -232,6 +243,7 @@ impl SkillTrack {
         match self {
             SkillTrack::Writing => "writing",
             SkillTrack::ContextReading => "reading",
+            SkillTrack::Grammar => "grammar",
         }
     }
 
@@ -239,6 +251,7 @@ impl SkillTrack {
         match s {
             "writing" => Some(SkillTrack::Writing),
             "reading" => Some(SkillTrack::ContextReading),
+            "grammar" => Some(SkillTrack::Grammar),
             _ => None,
         }
     }
@@ -247,6 +260,7 @@ impl SkillTrack {
         match self {
             SkillTrack::Writing => "Writing",
             SkillTrack::ContextReading => "Reading",
+            SkillTrack::Grammar => "Grammar",
         }
     }
 }
@@ -348,6 +362,8 @@ pub struct StudyItem {
     pub strokes: Vec<StrokeData>,
     pub sentences: Vec<ContextualSentence>,
     pub confusable_notes: Option<String>,
+    pub formation: Option<String>,
+    pub distractors: Vec<String>,
     pub order_index: u16,
 }
 
@@ -369,6 +385,10 @@ impl StudyItem {
     pub fn has_writing_track(&self) -> bool {
         self.kind.has_writing_track() && !self.strokes.is_empty()
     }
+
+    pub fn primary_track(&self) -> SkillTrack {
+        self.kind.primary_track()
+    }
 }
 
 /// Lightweight manifest entry loaded once at startup across all N5–N1 + Kana items.
@@ -389,6 +409,10 @@ impl ManifestEntry {
     pub fn has_writing_track(&self) -> bool {
         self.kind.has_writing_track() && self.stroke_count > 0
     }
+
+    pub fn primary_track(&self) -> SkillTrack {
+        self.kind.primary_track()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -400,7 +424,7 @@ pub struct CurriculumManifest {
 }
 
 impl CurriculumManifest {
-    pub const CURRENT_SCHEMA: u32 = 1;
+    pub const CURRENT_SCHEMA: u32 = 2;
 
     pub fn entries_in_stage(&self, stage: CurriculumStage) -> Vec<&ManifestEntry> {
         let mut list: Vec<&ManifestEntry> =

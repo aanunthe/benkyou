@@ -381,11 +381,11 @@ impl ProgressSnapshot {
     }
 
     pub fn is_item_learned(&self, entry: &ManifestEntry) -> bool {
-        let has_r = self.card(entry.id, SkillTrack::ContextReading).is_some();
+        let has_p = self.card(entry.id, entry.primary_track()).is_some();
         if entry.has_writing_track() {
-            has_r && self.card(entry.id, SkillTrack::Writing).is_some()
+            has_p && self.card(entry.id, SkillTrack::Writing).is_some()
         } else {
-            has_r
+            has_p
         }
     }
 
@@ -393,7 +393,7 @@ impl ProgressSnapshot {
         item_readiness(
             entry.has_writing_track(),
             self.card(entry.id, SkillTrack::Writing),
-            self.card(entry.id, SkillTrack::ContextReading),
+            self.card(entry.id, entry.primary_track()),
         )
     }
 
@@ -473,8 +473,8 @@ pub fn summarize_stage(
             learning_count += 1;
         }
 
-        if let Some(rc) = snapshot.card(e.id, SkillTrack::ContextReading) {
-            if rc.is_due(now) {
+        if let Some(pc) = snapshot.card(e.id, e.primary_track()) {
+            if pc.is_due(now) {
                 due_count += 1;
             }
         }
