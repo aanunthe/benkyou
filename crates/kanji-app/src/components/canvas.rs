@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 /// Captures coalesced pointer events locally without crossing WebView-Rust IPC on `pointermove`.
 /// Emits `{ kind: "stroke_end", points: [[x, y], ...] }` ONLY on `pointerup`.
 pub const CANVAS_CONTROLLER_JS: &str = r##"
-(() => {
+await (async () => {
   const state = {
     canvas: null,
+    canvasId: null,
     ctx: null,
     dpr: 1,
     activePointerId: null,
@@ -20,8 +21,10 @@ pub const CANVAS_CONTROLLER_JS: &str = r##"
     rejectStroke: null,
     rejectUntil: 0,
     animRaf: null,
+    mountRaf: null,
+    mountAttempts: 0,
     resizeObserver: null,
-    abort: new AbortController(),
+    inputAbort: null,
     running: true
   };
 
@@ -259,77 +262,171 @@ pub const CANVAS_CONTROLLER_JS: &str = r##"
     return [Number(x.toFixed(4)), Number(y.toFixed(4))];
   }
 
-  function mount(canvasId) {
-    const c = document.getElementById(canvasId);
-    if (!c) return false;
-    if (c._benkyouAbort) {
-      try { c._benkyouAbort.abort(); } catch (_) {}
+  function detachListeners() {
+    if (state.inputAbort) {
+      try { state.inputAbort.abort(); } catch (_) {}
+      state.inputAbort = null;
     }
-    c._benkyouAbort = state.abort;
-    state.canvas = c;
-    state.ctx = c.getContext("2d");
-    const sig = state.abort.signal;
-
-    const onDown = (e) => {
-      if (state.activePointerId !== null) return;
-      e.preventDefault();
-      stopAnim();
-      state.activePointerId = e.pointerId;
-      try { c.setPointerCapture(e.pointerId); } catch (_) {}
-      state.currentPoints = [normPoint(e)];
-      render();
-    };
-    const onMove = (e) => {
-      if (e.pointerId !== state.activePointerId) return;
-      e.preventDefault();
-      const events = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [e];
-      for (const ev of events) {
-        const pt = normPoint(ev);
-        const last = state.currentPoints[state.currentPoints.length - 1];
-        if (!last || Math.hypot(pt[0] - last[0], pt[1] - last[1]) >= 0.004) {
-          state.currentPoints.push(pt);
-        }
-      }
-      render();
-    };
-    const onUp = (e) => {
-      if (e.pointerId !== state.activePointerId) return;
-      e.preventDefault();
-      try { c.releasePointerCapture(e.pointerId); } catch (_) {}
-      state.activePointerId = null;
-      const pts = state.currentPoints.slice();
-      state.currentPoints = [];
-      if (pts.length > 0) {
-        dioxus.send({ kind: "stroke_end", points: pts });
-      }
-      render();
-    };
-    const blockTouch = (e) => e.preventDefault();
-
-    c.addEventListener("pointerdown", onDown, { passive: false, signal: sig });
-    c.addEventListener("pointermove", onMove, { passive: false, signal: sig });
-    c.addEventListener("pointerup", onUp, { passive: false, signal: sig });
-    c.addEventListener("pointercancel", onUp, { passive: false, signal: sig });
-    c.addEventListener("touchstart", blockTouch, { passive: false, signal: sig });
-    c.addEventListener("touchmove", blockTouch, { passive: false, signal: sig });
-    window.addEventListener("resize", resize, { signal: sig });
     if (state.resizeObserver) {
       try { state.resizeObserver.disconnect(); } catch (_) {}
       state.resizeObserver = null;
     }
+  }
+
+  function startStroke(id, pt) {
+    const c = state.canvas;
+    if (c && (c.width <= 1 || c.height <= 1)) {
+      resize();
+    }
+    stopAnim();
+    state.activePointerId = id;
+    state.currentPoints = [pt];
+    render();
+  }
+
+  function appendPoint(pt) {
+    const last = state.currentPoints[state.currentPoints.length - 1];
+    if (!last || Math.hypot(pt[0] - last[0], pt[1] - last[1]) >= 0.004) {
+      state.currentPoints.push(pt);
+    }
+  }
+
+  function finishStroke() {
+    state.activePointerId = null;
+    const pts = state.currentPoints.slice();
+    state.currentPoints = [];
+    if (pts.length > 0) {
+      dioxus.send({ kind: "stroke_end", points: pts });
+    }
+    render();
+  }
+
+  function attachToCanvas(c) {
+    if (c._benkyouAbort) {
+      try { c._benkyouAbort.abort(); } catch (_) {}
+    }
+    detachListeners();
+    state.inputAbort = new AbortController();
+    c._benkyouAbort = state.inputAbort;
+    state.canvas = c;
+    state.ctx = c.getContext("2d");
+    const sig = state.inputAbort.signal;
+
+    if (typeof window.PointerEvent === "function") {
+      const onDown = (e) => {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        if (state.activePointerId !== null && !e.isPrimary) return;
+        if (state.activePointerId !== null) {
+          state.activePointerId = null;
+          state.currentPoints = [];
+        }
+        e.preventDefault();
+        try { c.setPointerCapture(e.pointerId); } catch (_) {}
+        startStroke(e.pointerId, normPoint(e));
+      };
+      const onMove = (e) => {
+        if (state.activePointerId === null || e.pointerId !== state.activePointerId) return;
+        e.preventDefault();
+        const raw = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : null;
+        const events = raw && raw.length > 0 ? raw : [e];
+        for (const ev of events) {
+          appendPoint(normPoint(ev));
+        }
+        render();
+      };
+      const onUp = (e) => {
+        if (state.activePointerId === null || e.pointerId !== state.activePointerId) return;
+        e.preventDefault();
+        try { c.releasePointerCapture(e.pointerId); } catch (_) {}
+        finishStroke();
+      };
+      const blockTouchMove = (e) => e.preventDefault();
+
+      c.addEventListener("pointerdown", onDown, { passive: false, signal: sig });
+      window.addEventListener("pointermove", onMove, { passive: false, signal: sig });
+      window.addEventListener("pointerup", onUp, { passive: false, signal: sig });
+      window.addEventListener("pointercancel", onUp, { passive: false, signal: sig });
+      c.addEventListener("touchmove", blockTouchMove, { passive: false, signal: sig });
+    } else {
+      const findTouch = (list, id) => {
+        for (let i = 0; i < list.length; i++) {
+          if (list[i].identifier === id) return list[i];
+        }
+        return null;
+      };
+      const onTouchStart = (e) => {
+        if (!e.changedTouches || e.changedTouches.length === 0) return;
+        if (state.activePointerId !== null) {
+          state.activePointerId = null;
+          state.currentPoints = [];
+        }
+        const t = e.changedTouches[0];
+        e.preventDefault();
+        startStroke(t.identifier, normPoint(t));
+      };
+      const onTouchMove = (e) => {
+        if (state.activePointerId === null || !e.changedTouches) return;
+        const t = findTouch(e.changedTouches, state.activePointerId);
+        if (!t) return;
+        e.preventDefault();
+        appendPoint(normPoint(t));
+        render();
+      };
+      const onTouchEnd = (e) => {
+        if (state.activePointerId === null || !e.changedTouches) return;
+        const t = findTouch(e.changedTouches, state.activePointerId);
+        if (!t) return;
+        e.preventDefault();
+        finishStroke();
+      };
+
+      c.addEventListener("touchstart", onTouchStart, { passive: false, signal: sig });
+      window.addEventListener("touchmove", onTouchMove, { passive: false, signal: sig });
+      window.addEventListener("touchend", onTouchEnd, { passive: false, signal: sig });
+      window.addEventListener("touchcancel", onTouchEnd, { passive: false, signal: sig });
+    }
+
+    window.addEventListener("resize", resize, { signal: sig });
     if (typeof ResizeObserver === "function") {
       state.resizeObserver = new ResizeObserver(() => resize());
       state.resizeObserver.observe(c);
     }
     resize();
-    return true;
+    requestAnimationFrame(() => { if (state.running) resize(); });
+  }
+
+  function ensureMounted() {
+    if (state.canvas && state.canvas.isConnected && (!state.canvasId || state.canvas.id === state.canvasId)) {
+      return true;
+    }
+    if (!state.canvasId) return false;
+    const c = document.getElementById(state.canvasId);
+    if (c) {
+      if (state.mountRaf !== null) {
+        cancelAnimationFrame(state.mountRaf);
+        state.mountRaf = null;
+      }
+      state.mountAttempts = 0;
+      attachToCanvas(c);
+      return true;
+    }
+    if (state.running && state.mountRaf === null && state.mountAttempts < 120) {
+      state.mountAttempts += 1;
+      state.mountRaf = requestAnimationFrame(() => {
+        state.mountRaf = null;
+        if (state.running) ensureMounted();
+      });
+    }
+    return false;
   }
 
   function handleCmd(cmd) {
     if (!cmd || !cmd.kind) return;
     switch (cmd.kind) {
       case "mount":
-        mount(cmd.canvas_id);
+        state.canvasId = cmd.canvas_id;
+        state.mountAttempts = 0;
+        ensureMounted();
         break;
       case "load":
         stopAnim();
@@ -339,53 +436,51 @@ pub const CANVAS_CONTROLLER_JS: &str = r##"
         state.scaffold = cmd.scaffold || "trace";
         state.currentPoints = [];
         state.rejectStroke = null;
-        render();
+        if (ensureMounted()) render();
         break;
       case "accept":
         state.completedStrokes = state.guideStrokes.slice(0, cmd.completed_count);
         state.expectedIdx = cmd.completed_count;
         state.rejectStroke = null;
-        render();
+        if (ensureMounted()) render();
         break;
       case "reject":
         state.rejectStroke = cmd.points || null;
         state.rejectUntil = performance.now() + 520;
-        render();
+        if (ensureMounted()) render();
         setTimeout(() => { if (state.running) render(); }, 560);
         break;
       case "animate_all": {
         const idxs = [];
         for (let i = 0; i < state.guideStrokes.length; i++) idxs.push(i);
-        animateStrokes(idxs);
+        if (ensureMounted()) animateStrokes(idxs);
         break;
       }
       case "animate_stroke":
-        if (typeof cmd.index === "number" && cmd.index >= 0 && cmd.index < state.guideStrokes.length) {
+        if (typeof cmd.index === "number" && cmd.index >= 0 && cmd.index < state.guideStrokes.length && ensureMounted()) {
           animateStrokes([cmd.index]);
         }
         break;
       case "destroy":
         state.running = false;
-        stopAnim();
-        if (state.resizeObserver) {
-          try { state.resizeObserver.disconnect(); } catch (_) {}
-          state.resizeObserver = null;
+        if (state.mountRaf !== null) {
+          cancelAnimationFrame(state.mountRaf);
+          state.mountRaf = null;
         }
-        state.abort.abort();
+        stopAnim();
+        detachListeners();
         break;
     }
   }
 
-  (async () => {
-    while (state.running) {
-      try {
-        const cmd = await dioxus.recv();
-        handleCmd(cmd);
-      } catch (_) {
-        break;
-      }
+  while (state.running) {
+    try {
+      const cmd = await dioxus.recv();
+      handleCmd(cmd);
+    } catch (_) {
+      break;
     }
-  })();
+  }
 })();
 "##;
 
@@ -472,7 +567,9 @@ pub fn KanjiCanvas(props: KanjiCanvasProps) -> Element {
     let mut last_reject = use_signal(|| 0u32);
 
     let canvas_id_boot = props.canvas_id.clone();
-    let on_stroke = props.on_stroke;
+    let latest_on_stroke = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(props.on_stroke)));
+    *latest_on_stroke.borrow_mut() = props.on_stroke;
+    let on_stroke_recv = latest_on_stroke.clone();
 
     use_effect(move || {
         if eval_handle.read().is_some() {
@@ -483,10 +580,14 @@ pub fn KanjiCanvas(props: KanjiCanvasProps) -> Element {
             canvas_id: canvas_id_boot.clone(),
         });
         eval_handle.set(Some(eval));
+        let on_stroke_cb = on_stroke_recv.clone();
         spawn(async move {
             while let Ok(msg) = eval.recv::<JsToRust>().await {
                 match msg {
-                    JsToRust::StrokeEnd { points } => on_stroke.call(points),
+                    JsToRust::StrokeEnd { points } => {
+                        let cb = *on_stroke_cb.borrow();
+                        cb.call(points);
+                    }
                 }
             }
         });
@@ -570,5 +671,19 @@ pub fn KanjiCanvas(props: KanjiCanvasProps) -> Element {
                 class: "kanji-pad",
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CANVAS_CONTROLLER_JS;
+
+    #[test]
+    fn canvas_controller_awaits_event_loop_and_guards_empty_coalesced_events() {
+        assert!(
+            CANVAS_CONTROLLER_JS.trim_start().starts_with("await (async () =>"),
+            "CANVAS_CONTROLLER_JS must await its async loop at top level so Dioxus does not close the eval channel immediately"
+        );
+        assert!(CANVAS_CONTROLLER_JS.contains("raw.length > 0"));
     }
 }

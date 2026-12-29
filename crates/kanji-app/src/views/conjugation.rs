@@ -269,8 +269,15 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                                 revealed.set(true);
                             },
                             input {
+                                r#type: "text",
                                 class: "input jp",
                                 placeholder: "Type conjugated form in romaji, kana, or kanji",
+                                autocomplete: "off",
+                                autocorrect: "off",
+                                autocapitalize: "none",
+                                spellcheck: "false",
+                                enterkeyhint: "done",
+                                inputmode: "text",
                                 value: "{answer_input}",
                                 oninput: move |e| answer_input.set(e.value()),
                             }
@@ -482,8 +489,15 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                                 revealed.set(true);
                             },
                             input {
+                                r#type: "text",
                                 class: "input jp",
                                 placeholder: "Type plain or polite keigo (romaji, kana, or kanji)",
+                                autocomplete: "off",
+                                autocorrect: "off",
+                                autocapitalize: "none",
+                                spellcheck: "false",
+                                enterkeyhint: "done",
+                                inputmode: "text",
                                 value: "{answer_input}",
                                 oninput: move |e| answer_input.set(e.value()),
                             }
@@ -608,8 +622,15 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                                 revealed.set(true);
                             },
                             input {
+                                r#type: "text",
                                 class: "input jp",
                                 placeholder: "Reading in romaji or hiragana",
+                                autocomplete: "off",
+                                autocorrect: "off",
+                                autocapitalize: "none",
+                                spellcheck: "false",
+                                enterkeyhint: "done",
+                                inputmode: "text",
                                 value: "{answer_input}",
                                 oninput: move |e| answer_input.set(e.value()),
                             }

@@ -608,8 +608,15 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                             revealed.set(true);
                                         },
                                         input {
+                                            r#type: "text",
                                             class: "input jp",
                                             placeholder: "Romaji or kana",
+                                            autocomplete: "off",
+                                            autocorrect: "off",
+                                            autocapitalize: "none",
+                                            spellcheck: "false",
+                                            enterkeyhint: "done",
+                                            inputmode: "text",
                                             value: "{reading_input}",
                                             oninput: move |e| reading_input.set(e.value()),
                                         }
@@ -707,8 +714,15 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                         revealed.set(true);
                                     },
                                     input {
+                                        r#type: "text",
                                         class: "input jp",
                                         placeholder: "Romaji or kana",
+                                        autocomplete: "off",
+                                        autocorrect: "off",
+                                        autocapitalize: "none",
+                                        spellcheck: "false",
+                                        enterkeyhint: "done",
+                                        inputmode: "text",
                                         value: "{reading_input}",
                                         oninput: move |e| reading_input.set(e.value()),
                                     }
@@ -926,8 +940,15 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                         revealed.set(true);
                                     },
                                     input {
+                                        r#type: "text",
                                         class: "input jp",
                                         placeholder: "Romaji or kana",
+                                        autocomplete: "off",
+                                        autocorrect: "off",
+                                        autocapitalize: "none",
+                                        spellcheck: "false",
+                                        enterkeyhint: "done",
+                                        inputmode: "text",
                                         value: "{reading_input}",
                                         oninput: move |e| reading_input.set(e.value()),
                                     }
