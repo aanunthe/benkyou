@@ -32,17 +32,17 @@ echo "Replacing launcher icons in $RES_DIR"
 find "$RES_DIR" -name '*ic_launcher*' -delete
 cp -R "$ICON_RES_DIR/." "$RES_DIR/"
 
-APK_OUT_DIR="$GRADLE_DIR/app/build/outputs/apk/release"
+APK_OUT_DIR="$GRADLE_DIR/app/build/outputs/apk/debug"
 if [[ -d "$APK_OUT_DIR" ]]; then
   rm -f "$APK_OUT_DIR"/*.apk
 fi
 
 chmod +x "$GRADLE_DIR/gradlew"
-(cd "$GRADLE_DIR" && ./gradlew assembleRelease)
+(cd "$GRADLE_DIR" && ./gradlew assembleDebug)
 
 REBUILT_APK="$(find "$APK_OUT_DIR" -maxdepth 2 -name '*.apk' -print -quit)"
 if [[ -z "$REBUILT_APK" || ! -f "$REBUILT_APK" ]]; then
-  echo "error: rebuilt release APK not found in $APK_OUT_DIR" >&2
+  echo "error: rebuilt debug APK not found in $APK_OUT_DIR" >&2
   exit 1
 fi
 

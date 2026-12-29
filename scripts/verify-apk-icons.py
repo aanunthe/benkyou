@@ -140,7 +140,13 @@ def verify_apk(apk_path: str) -> None:
         ]
         missing = [r for r in required if r not in names]
         if missing:
-            raise AssertionError(f"Missing required launcher icon resources in APK: {missing}")
+            res_sample = sorted(
+                n for n in names
+                if n.startswith("res/") and any(k in n for k in ("launcher", "mipmap", "ic_"))
+            )
+            raise AssertionError(
+                f"Missing required launcher icon resources in APK: {missing}; found res entries: {res_sample[:40]}"
+            )
 
         verify_icon_png(
             zf.read("res/mipmap-xxxhdpi-v4/ic_launcher.png"),
