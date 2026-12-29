@@ -121,7 +121,7 @@ pub fn SettingsView(mut state: AppState) -> Element {
                 }
                 if *licenses_open.read() {
                     div { class: "stack-xs caption quiet",
-                        div { "App source code & original grammar, conjugation, transitivity, keigo, counters, nuances, mimetics, idioms, particles, confusable, radical, and reading drills: Benkyou Contributors (Apache-2.0)." }
+                        div { "App source code & original grammar, conjugation, transitivity, keigo, counters, nuances, mimetics, idioms, particles, adverbs, confusable, radical, and reading drills: Benkyou Contributors (Apache-2.0)." }
                         div { "Stroke vectors: KanjiVG by Ulrich Apel." }
                         div { "Kanji dictionary & vocabulary: KANJIDIC2 and JMdict by the Electronic Dictionary Research and Development Group (EDRDG)." }
                         div { "Word-level furigana: JmdictFurigana by Doublevil." }

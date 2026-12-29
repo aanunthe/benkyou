@@ -2,6 +2,7 @@
 //! Mastery Exam, session builder, backup, and storage for Benkyou.
 
 pub mod adaptive;
+pub mod adverbs;
 pub mod backup;
 pub mod confusables;
 pub mod conjugation;
@@ -26,6 +27,9 @@ pub mod stroke;
 pub use adaptive::{
     build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet, pick_recall_angle,
     AdaptiveProfile, FluencyTier, SectionTimingStats,
+};
+pub use adverbs::{
+    build_adverb_drill_adaptive, AdverbEntry, AdverbKind, AdverbPrompt, ADVERB_BANK,
 };
 pub use backup::{BackupError, BackupSnapshot};
 pub use confusables::{confusable_peers, confusable_tip, ConfusableGroup, CONFUSABLE_GROUPS};
