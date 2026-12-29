@@ -101,7 +101,7 @@ fn level_to_stage(level: JlptLevel) -> CurriculumStage {
     }
 }
 
-/// Originally authored Apache-2.0 bank of 80 JLPT N4–N1 idioms (48 慣用句 + 32 四字熟語).
+/// Originally authored Apache-2.0 bank of 112 JLPT N4–N1 idioms (66 慣用句 + 46 四字熟語).
 pub const IDIOM_BANK: &[IdiomEntry] = &[
     // --- N4 Kanyouku (12) ---
     idm("kan_01", IdiomKind::Kanyouku, JlptLevel::N4, "気がつく", "きがつく", "notice, realize", "落とし物にすぐ＿＿。", "I immediately noticed the dropped item.", "気が合う", "気がつく = notice or become aware; 気が合う = get along well."),
@@ -196,6 +196,40 @@ pub const IDIOM_BANK: &[IdiomEntry] = &[
     idm("yoj_30", IdiomKind::Yojijukugo, JlptLevel::N1, "一目瞭然", "いちもくりょうぜん", "crystal clear at a single glance", "図にまとめると関係性が＿＿だ。", "Plotted as a diagram, the relationship is plain at a glance.", "五里霧中", "一目瞭然 = instantly unmistakable."),
     idm("yoj_31", IdiomKind::Yojijukugo, JlptLevel::N1, "弱肉強食", "じゃくにくきょうしょく", "survival of the fittest", "自然界は＿＿の厳しい世界だ。", "The natural world is a harsh realm of survival of the fittest.", "共存共栄", "弱肉強食 = the strong prey upon the weak."),
     idm("yoj_32", IdiomKind::Yojijukugo, JlptLevel::N1, "共存共栄", "きょうぞんきょうえい", "coexisting and prospering together", "地域企業との＿＿を目指す。", "We aim to coexist and prosper alongside local firms.", "弱肉強食", "共存共栄 = shared survival and mutual thriving."),
+    // --- Wave 8 Kanyouku (+18 -> 66 total) ---
+    idm("kan_49", IdiomKind::Kanyouku, JlptLevel::N4, "気が長い", "きがながい", "patient, easygoing", "彼は＿＿から、何度説明しても怒らない。", "He is patient, so he never gets mad even when explaining repeatedly.", "気が短い", "気が長い = tolerant and unhurried; 気が短い = short-tempered."),
+    idm("kan_50", IdiomKind::Kanyouku, JlptLevel::N4, "気が短い", "きがみじかい", "short-tempered, impatient", "兄は＿＿ので、待ち時間が嫌いだ。", "My older brother is impatient and hates waiting.", "気が長い", "気が短い = quick to lose patience."),
+    idm("kan_51", IdiomKind::Kanyouku, JlptLevel::N4, "頭が下がる", "あたまがさがる", "admire deeply, feel humbled", "毎日のボランティア活動には＿＿。", "I feel deep admiration for their daily volunteer work.", "頭が固い", "頭が下がる = bow one's head in genuine respect."),
+    idm("kan_52", IdiomKind::Kanyouku, JlptLevel::N4, "目に入る", "めにはいる", "catch one's eye, come into view", "窓から美しい紅葉が＿＿。", "Beautiful autumn leaves came into view through the window.", "目が高い", "目に入る = enter one's field of sight naturally."),
+    idm("kan_53", IdiomKind::Kanyouku, JlptLevel::N3, "手につかない", "てにつかない", "unable to focus on", "結果が気になって仕事が＿＿。", "I am so worried about the results that I can't focus on work.", "手が離せない", "手につかない = distracted and unable to settle into a task."),
+    idm("kan_54", IdiomKind::Kanyouku, JlptLevel::N3, "口を挟む", "くちをはさむ", "interrupt, butt into a conversation", "人の話に横から＿＿のは失礼だ。", "It is rude to interrupt other people's conversation.", "口が堅い", "口を挟む = interject uninvited."),
+    idm("kan_55", IdiomKind::Kanyouku, JlptLevel::N3, "肩の荷が下りる", "かたのにがおりる", "feel a weight lifted off one's shoulders", "発表が無事に終わり、＿＿。", "With the presentation safely done, a huge weight lifted off my shoulders.", "肩を持つ", "肩の荷が下りる = relief after finishing a heavy responsibility."),
+    idm("kan_56", IdiomKind::Kanyouku, JlptLevel::N3, "胸をなでおろす", "むねをなでおろす", "breathe a sigh of relief", "無事の連絡を聞いて＿＿。", "Hearing they were safe, I breathed a sigh of relief.", "胸がすく", "胸をなでおろす = stroke one's chest in relief after worry."),
+    idm("kan_57", IdiomKind::Kanyouku, JlptLevel::N3, "顔を出す", "かおをだす", "show up briefly, drop by", "忙しいが、少しだけ会議に＿＿。", "I'm busy, yet I will drop in on the meeting briefly.", "顔が広い", "顔を出す = make a brief personal appearance."),
+    idm("kan_58", IdiomKind::Kanyouku, JlptLevel::N2, "足を洗う", "あしをあらう", "quit bad habits / leave a shady life", "彼は不規則な生活から＿＿ことにした。", "He decided to turn away from his unhealthy lifestyle.", "足を運ぶ", "足を洗う = break cleanly with a past wrong or bad habit."),
+    idm("kan_59", IdiomKind::Kanyouku, JlptLevel::N2, "水を差す", "みずをさす", "dampen enthusiasm, throw cold water on", "盛り上がる場に＿＿ような発言はやめてほしい。", "Please stop making remarks that throw cold water on the lively mood.", "水に流す", "水を差す = spoil momentum; 水に流す = forgive and forget."),
+    idm("kan_60", IdiomKind::Kanyouku, JlptLevel::N2, "根に持つ", "ねにもつ", "hold a grudge", "いつまでも昔の失敗を＿＿べきではない。", "One should not hold a grudge over old mistakes forever.", "肝に銘じる", "根に持つ = harbor lasting resentment privately."),
+    idm("kan_61", IdiomKind::Kanyouku, JlptLevel::N2, "鼻にかける", "はなにかける", "boast about, be smug about", "学歴を＿＿態度は好かれない。", "Bragging about one's academic pedigree is unpopular.", "鼻が高い", "鼻にかける = boast arrogantly; 鼻が高い = feel deserved pride."),
+    idm("kan_62", IdiomKind::Kanyouku, JlptLevel::N2, "目を丸くする", "めをまるくする", "be wide-eyed in astonishment", "思いがけない朗報に全員が＿＿。", "Everyone opened their eyes wide in astonishment at the good news.", "目を細める", "目を丸くする = gasp in shock/surprise."),
+    idm("kan_63", IdiomKind::Kanyouku, JlptLevel::N1, "二の足を踏む", "にのあしをふむ", "hesitate to proceed", "費用の大きさに＿＿企業が多い。", "Many companies hesitate to move forward due to the huge cost.", "足元を見る", "二の足を踏む = stall before taking the next step."),
+    idm("kan_64", IdiomKind::Kanyouku, JlptLevel::N1, "さじを投げる", "さじをなげる", "throw in the towel, give up hope", "度重なる失敗に、ついに担当者も＿＿。", "After repeated failures, even the lead finally gave up.", "手を打つ", "さじを投げる = like a doctor tossing the spoon when nothing more helps."),
+    idm("kan_65", IdiomKind::Kanyouku, JlptLevel::N1, "拍車をかける", "はくしゃをかける", "spur on, accelerate (often neg.)", "円安が物価高にさらに＿＿いる。", "The weak yen is accelerating rising prices further.", "歯止めをかける", "拍車をかける = apply spurs to speed up a trend."),
+    idm("kan_66", IdiomKind::Kanyouku, JlptLevel::N1, "歯止めをかける", "はどめをかける", "put a brake on, check/curb", "過労問題に＿＿ための新規定が導入された。", "New rules were introduced to put a brake on overwork.", "拍車をかける", "歯止めをかける = restrain an escalating problem."),
+    // --- Wave 8 Yojijukugo (+14 -> 46 total) ---
+    idm("yoj_33", IdiomKind::Yojijukugo, JlptLevel::N3, "油断大敵", "ゆだんたいてき", "carelessness is the greatest foe", "順調なときこそ＿＿だ。", "Precisely when things go smoothly, carelessness is your worst enemy.", "危機一髪", "油断大敵 = never let one's guard down."),
+    idm("yoj_34", IdiomKind::Yojijukugo, JlptLevel::N3, "一心不乱", "いっしんふらん", "with single-minded absorption", "試験まで＿＿に机に向かった。", "I sat at my desk with total concentration until the exam.", "一生懸命", "一心不乱 = one heart, undisturbed focus."),
+    idm("yoj_35", IdiomKind::Yojijukugo, JlptLevel::N3, "異口同音", "いくどうおん", "unanimously, in one voice", "生徒たちは＿＿に賛成と答えた。", "The students answered in favor with one voice.", "以心伝心", "異口同音 = different mouths, identical voice."),
+    idm("yoj_36", IdiomKind::Yojijukugo, JlptLevel::N2, "単刀直入", "たんとうちょくにゅう", "straight to the point, blunt", "前置きをやめて＿＿に結論から話そう。", "Let's skip the preamble and jump straight to the conclusion.", "首尾一貫", "単刀直入 = diving directly in with a single blade."),
+    idm("yoj_37", IdiomKind::Yojijukugo, JlptLevel::N2, "本末転倒", "ほんまつてんとう", "putting the cart before the horse", "手段が目的化するのは＿＿だ。", "Treating a tool as the goal itself flips priorities upside down.", "適材適所", "本末転倒 = confusing root (本) and branch (末)."),
+    idm("yoj_38", IdiomKind::Yojijukugo, JlptLevel::N2, "支離滅裂", "しりめつれつ", "incoherent, disjointed", "慌てて話したため説明が＿＿になった。", "Speaking in panic turned the explanation incoherent.", "首尾一貫", "支離滅裂 = scattered and falling apart logically."),
+    idm("yoj_39", IdiomKind::Yojijukugo, JlptLevel::N2, "前代未聞", "ぜんだいみもん", "unprecedented, unheard-of", "これほど大規模な停電は＿＿の出来事だ。", "A blackout on this scale is an unprecedented event.", "一目瞭然", "前代未聞 = never heard of in any prior era."),
+    idm("yoj_40", IdiomKind::Yojijukugo, JlptLevel::N2, "満場一致", "まんじょういっち", "unanimous vote/agreement", "新計画は＿＿で可決された。", "The new plan passed by unanimous vote.", "異口同音", "満場一致 = full agreement across the entire hall."),
+    idm("yoj_41", IdiomKind::Yojijukugo, JlptLevel::N1, "言語道断", "ごんごどうだん", "outrageous, inexcusable", "約束を無視して逃げるのは＿＿だ。", "Ignoring a promise and fleeing is utterly inexcusable.", "自業自得", "言語道断 = beyond words to defend or excuse."),
+    idm("yoj_42", IdiomKind::Yojijukugo, JlptLevel::N1, "電光石火", "でんこうせっか", "lightning speed, in a flash", "救援隊が＿＿の早業で現場へ急行した。", "The rescue team rushed to the scene with lightning speed.", "日進月歩", "電光石火 = lightning flash and flint spark."),
+    idm("yoj_43", IdiomKind::Yojijukugo, JlptLevel::N1, "針小棒大", "しんしょうぼうだい", "making a mountain out of a molehill", "＿＿に騒ぎ立てる必要はない。", "There is no need to exaggerate a tiny matter out of proportion.", "一目瞭然", "針小棒大 = blowing up a needle (針) into a huge club (棒)."),
+    idm("yoj_44", IdiomKind::Yojijukugo, JlptLevel::N1, "切磋琢磨", "せっさたくま", "mutual sharpening through friendly rivalry", "仲間と＿＿しながら技術を磨いた。", "I honed my craft sharpening skills alongside peers.", "試行錯誤", "切磋琢磨 = polishing jade and bone together toward mastery."),
+    idm("yoj_45", IdiomKind::Yojijukugo, JlptLevel::N1, "有言実行", "ゆうげんじっこう", "practicing what one preaches", "目標を公言して＿＿を貫いた。", "They voiced their goal openly and followed through faithfully.", "朝令暮改", "有言実行 = carrying out every word promised."),
+    idm("yoj_46", IdiomKind::Yojijukugo, JlptLevel::N1, "公明正大", "こうめいせいだい", "fair, open, and aboveboard", "選考は＿＿な基準のもとで行う。", "Selection will be conducted under fair, transparent criteria.", "首尾一貫", "公明正大 = impartial, transparent, and upright."),
 ];
 
 fn splitmix64(state: &mut u64) -> u64 {

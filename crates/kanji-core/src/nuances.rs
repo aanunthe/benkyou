@@ -98,7 +98,7 @@ fn level_to_stage(level: JlptLevel) -> CurriculumStage {
     }
 }
 
-/// Originally authored Apache-2.0 bank of 76 JLPT N5–N1 homophone & near-synonym cloze items.
+/// Originally authored Apache-2.0 bank of 112 JLPT N5–N1 homophone & near-synonym cloze items.
 pub const NUANCE_BANK: &[NuanceEntry] = &[
     // --- N5 Homophones (8) ---
     entry("hom_01", NuanceKind::Homophone, JlptLevel::N5, "あう", "えきのまえでともだちに＿＿。", "I meet my friend in front of the station.", "会う", "合う", "会う = meet a person; 合う = match, fit, or suit."),
@@ -195,6 +195,44 @@ pub const NUANCE_BANK: &[NuanceEntry] = &[
     entry("syn_34", NuanceKind::Synonym, JlptLevel::N1, "escape", "かれはかろうじて重い処分を＿＿た。", "He narrowly escaped a severe penalty.", "免れ", "避け", "免れる = be spared/exempted from punishment or disaster; 避ける = deliberately avoid."),
     entry("syn_35", NuanceKind::Synonym, JlptLevel::N1, "prepare", "非常時に＿＿て食料をたくわえる。", "We stockpile food in preparation for emergencies.", "備え", "準備し", "備える = prepare/equip against contingencies (～に備える); 準備する = general preparation (～を準備する)."),
     entry("syn_36", NuanceKind::Synonym, JlptLevel::N1, "likelihood", "この勢いでは、＿＿目標を上回るだろう。", "At this pace, it will likely exceed the target.", "おそらく", "さすがに", "おそらく = formal high-likelihood conjecture; さすがに = admiration for living up to expectation."),
+    // --- Wave 8 Homophones (+20 -> 60 total) ---
+    entry("hom_41", NuanceKind::Homophone, JlptLevel::N5, "あく", "このせきは＿＿ていますか。", "Is this seat free?", "空い", "開い", "空く = become empty/unoccupied; 開く = physically open."),
+    entry("hom_42", NuanceKind::Homophone, JlptLevel::N5, "きる", "きょうはさむいので、あついコートを＿＿ます。", "It is cold today, so I put on a thick coat.", "着", "切", "着る = wear clothing on the upper body; 切る = cut."),
+    entry("hom_43", NuanceKind::Homophone, JlptLevel::N5, "かく", "ノートに山のえを＿＿ました。", "I drew a picture of a mountain in my notebook.", "描き", "書き", "描く = draw or paint a picture; 書く = write letters/text."),
+    entry("hom_44", NuanceKind::Homophone, JlptLevel::N5, "すむ", "しゅくだいはもう＿＿ました。", "My homework is already finished.", "済み", "住み", "済む = be finished/settled; 住む = live/reside."),
+    entry("hom_45", NuanceKind::Homophone, JlptLevel::N4, "あがる", "てんぷらがおいしそうに＿＿った。", "The tempura finished frying deliciously.", "揚が", "上が", "揚がる = be deep-fried or hoisted; 上がる = go up/rise."),
+    entry("hom_46", NuanceKind::Homophone, JlptLevel::N4, "さがす", "まよごの子どもをまちじゅうで＿＿ている。", "They are searching all over town for the lost child.", "捜し", "探し", "捜す = search for something missing/lost; 探す = look for something desired."),
+    entry("hom_47", NuanceKind::Homophone, JlptLevel::N4, "おりる", "エレベーターがこわれたので、かいだんを＿＿た。", "The elevator was broken, so I walked down the stairs.", "下り", "降り", "下りる = descend slopes or stairs; 降りる = step off a vehicle."),
+    entry("hom_48", NuanceKind::Homophone, JlptLevel::N4, "かえる", "円をドルに＿＿てもらった。", "I had yen exchanged into dollars.", "替え", "変え", "替える/換える = swap/exchange one item for another; 変える = alter state/nature."),
+    entry("hom_49", NuanceKind::Homophone, JlptLevel::N3, "あげる", "わかりやすいれいをひとつ＿＿てください。", "Please give one clear example.", "挙げ", "上げ", "挙げる = cite/list examples or nominate; 上げる = raise/give."),
+    entry("hom_50", NuanceKind::Homophone, JlptLevel::N3, "うつす", "ほんしゃをとしんに＿＿ことになった。", "It was decided to relocate headquarters to the city center.", "移す", "写す", "移す = transfer/move position; 写す = copy or photograph."),
+    entry("hom_51", NuanceKind::Homophone, JlptLevel::N3, "さす", "つよいひざしなので、ひがさを＿＿て歩いた。", "Because the sunlight was strong, I walked carrying a parasol.", "差し", "指し", "差す = hold up an umbrella / shine light; 指す = point at."),
+    entry("hom_52", NuanceKind::Homophone, JlptLevel::N3, "つく", "かのじょはあたらしいやくしょくに＿＿た。", "She assumed a new managerial post.", "就い", "着い", "就く = take office/employment; 着く = arrive at a place."),
+    entry("hom_53", NuanceKind::Homophone, JlptLevel::N2, "たつ", "そつぎょうしてからもう十年が＿＿った。", "Ten years have already passed since graduation.", "経", "立", "経つ = time elapses; 立つ = stand upright."),
+    entry("hom_54", NuanceKind::Homophone, JlptLevel::N2, "のびる", "台風のため、ていしゅつきげんが来週まで＿＿た。", "Because of the typhoon, the deadline was postponed to next week.", "延び", "伸び", "延びる = schedule/deadline is extended or delayed; 伸びる = physically grow/stretch."),
+    entry("hom_55", NuanceKind::Homophone, JlptLevel::N2, "やめる", "あたらしいしごとをするため、かいしゃを＿＿た。", "I resigned from the company to take a new job.", "辞め", "止め", "辞める = quit/resign from a post or school; 止める = stop/cease an action or habit."),
+    entry("hom_56", NuanceKind::Homophone, JlptLevel::N2, "とける", "むずかしいすうがくのもんだいがやっと＿＿た。", "The hard math problem was finally solved.", "解け", "溶け", "解ける = be solved/untied; 溶ける = melt or dissolve."),
+    entry("hom_57", NuanceKind::Homophone, JlptLevel::N1, "さめる", "スープが＿＿ないうちにお召し上がりください。", "Please enjoy the soup before it gets cold.", "冷め", "覚め", "冷める = food/enthusiasm cools down; 覚める = awaken from sleep or illusion."),
+    entry("hom_58", NuanceKind::Homophone, JlptLevel::N1, "かえる", "ふゆがすぎれば、はなはつちに＿＿。", "Once winter passes, petals return to the earth.", "還る", "帰る", "還る = revert to origin/nature/cycle; 帰る = go back home."),
+    entry("hom_59", NuanceKind::Homophone, JlptLevel::N1, "おかす", "他人のプライバシーを＿＿ことはゆるされない。", "Infringing on another's privacy is unacceptable.", "侵す", "犯す", "侵す = violate territory, rights, or bodies; 犯す = commit a crime or error."),
+    entry("hom_60", NuanceKind::Homophone, JlptLevel::N1, "たえる", "かれはながいきびしいしれんに＿＿ぬいた。", "He endured through long, harsh trials.", "堪え", "絶え", "堪える = withstand hardship/be worthy of; 絶える = die out or cease."),
+    // --- Wave 8 Synonyms (+16 -> 52 total) ---
+    entry("syn_37", NuanceKind::Synonym, JlptLevel::N5, "knowing", "わたしはやまださんを＿＿います。", "I know Mr. Yamada.", "知って", "分かって", "知る = be acquainted with someone/fact; 分かる = comprehend/understand."),
+    entry("syn_38", NuanceKind::Synonym, JlptLevel::N5, "returning", "おてあらいからせきに＿＿ました。", "I returned to my seat from the restroom.", "戻り", "帰り", "戻る = go back to a previous spot/seat; 帰る = return home/to one's base."),
+    entry("syn_39", NuanceKind::Synonym, JlptLevel::N4, "deciding", "らいげつりょこうにいくと＿＿ました。", "I decided to go on a trip next month.", "決め", "決まり", "決める = transitive (person decides); 決まる = intransitive (something is decided)."),
+    entry("syn_40", NuanceKind::Synonym, JlptLevel::N4, "learning", "せんせいにピアノを＿＿ています。", "I am taking piano lessons from a teacher.", "習っ", "学ん", "習う = learn a skill hands-on from a teacher; 学ぶ = study broadly/academically."),
+    entry("syn_41", NuanceKind::Synonym, JlptLevel::N4, "continuing", "毎日十分ずつれんしゅうを＿＿ます。", "I keep up ten minutes of practice every day.", "続け", "続き", "続ける = transitive (～を続ける, keep doing); 続く = intransitive (～が続く)."),
+    entry("syn_42", NuanceKind::Synonym, JlptLevel::N3, "practice", "よそうと＿＿はだいぶちがっていた。", "What actually happened differed quite a bit from the forecast.", "実際", "現実", "実際 = actual outcome in practice; 現実 = objective reality vs ideals/dreams."),
+    entry("syn_43", NuanceKind::Synonym, JlptLevel::N3, "certainty", "このへやにはいるときは、＿＿くつをぬいでください。", "Always take off your shoes when entering this room.", "必ず", "きっと", "必ず = strict rule / without exception; きっと = confident personal guess."),
+    entry("syn_44", NuanceKind::Synonym, JlptLevel::N3, "natural", "まちがいをしたらあやまるのは＿＿だ。", "It is only natural to apologize when you make a mistake.", "当たり前", "普通", "当たり前 = morally/logically expected; 普通 = statistically average/ordinary."),
+    entry("syn_45", NuanceKind::Synonym, JlptLevel::N3, "memory cue", "＿＿あしたのじゅぎょうはやすみだったはずです。", "If I recall right, tomorrow's class should be canceled.", "確か", "多分", "確か = checking one's own recollection; 多分 = estimating future likelihood."),
+    entry("syn_46", NuanceKind::Synonym, JlptLevel::N2, "suddenly", "＿＿おおきな音がして、みんなおどろいた。", "An unexpected loud bang sounded, startling everyone.", "突然", "急に", "突然 = abrupt, unforeseen event; 急に = rapid steep shift in state/slope."),
+    entry("syn_47", NuanceKind::Synonym, JlptLevel::N2, "before", "この店は＿＿、ほんやだったらしい。", "I hear this shop used to be a bookstore before.", "以前", "過去", "以前 = formerly / prior to now; 過去 = the past as a broad era or record."),
+    entry("syn_48", NuanceKind::Synonym, JlptLevel::N2, "cause", "きかいのこしょうの＿＿をちょうさしている。", "They are investigating the root cause of the machine failure.", "原因", "理由", "原因 = physical/root cause of an issue; 理由 = conscious reason or justification."),
+    entry("syn_49", NuanceKind::Synonym, JlptLevel::N2, "showing around", "しんにゅうしゃいんにしゃないを＿＿する。", "I show the new hire around the office.", "案内", "紹介", "案内 = guide/escort through a place; 紹介 = introduce a person or item."),
+    entry("syn_50", NuanceKind::Synonym, JlptLevel::N1, "promoting", "せいふがしんエネルギーのどうにゅうを＿＿する。", "The government drives forward the adoption of new energy.", "推進", "促進", "推進 = propel a policy/plan actively; 促進 = accelerate growth/reaction."),
+    entry("syn_51", NuanceKind::Synonym, JlptLevel::N1, "preserving", "じゅうようなでんしデータをあんぜんに＿＿する。", "We safely preserve critical electronic data.", "保存", "維持", "保存 = store/preserve records or food intact; 維持 = keep a state/level running."),
+    entry("syn_52", NuanceKind::Synonym, JlptLevel::N1, "resolving", "ひとでぶそくを＿＿するため、じどうかをすすめた。", "To eliminate the labor shortage, they advanced automation.", "解消", "解決", "解消 = dissolve a shortage, stress, or mismatch; 解決 = solve a dispute/puzzle."),
 ];
 
 fn splitmix64(state: &mut u64) -> u64 {

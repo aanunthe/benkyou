@@ -1702,8 +1702,8 @@ fn nuances_homophones_and_synonyms_drill_scoping() {
     use kanji_core::{build_nuance_drill_adaptive, NuanceKind, NUANCE_BANK};
 
     assert!(
-        NUANCE_BANK.len() >= 70,
-        "expected >=70 nuance entries, got {}",
+        NUANCE_BANK.len() >= 110,
+        "expected >=110 nuance entries, got {}",
         NUANCE_BANK.len()
     );
     let mut ids = std::collections::HashSet::new();
@@ -1728,8 +1728,8 @@ fn nuances_homophones_and_synonyms_drill_scoping() {
         };
         per_level[idx] += 1;
     }
-    assert!(hom_count >= 35 && syn_count >= 30);
-    assert!(per_level.iter().all(|&c| c >= 12), "uneven level counts: {per_level:?}");
+    assert!(hom_count >= 55 && syn_count >= 50);
+    assert!(per_level.iter().all(|&c| c >= 20), "uneven level counts: {per_level:?}");
 
     let empty = std::collections::BTreeMap::new();
     assert!(build_nuance_drill_adaptive(JlptLevel::N5, 1, 0, &empty).is_empty());
@@ -1825,8 +1825,8 @@ fn idioms_kanyouku_and_yojijukugo_drill_tests() {
     use kanji_core::{build_idiom_drill_adaptive, IdiomKind, IDIOM_BANK};
 
     assert!(
-        IDIOM_BANK.len() >= 76,
-        "expected >=76 idiom entries, got {}",
+        IDIOM_BANK.len() >= 110,
+        "expected >=110 idiom entries, got {}",
         IDIOM_BANK.len()
     );
     let mut ids = std::collections::HashSet::new();
@@ -1850,7 +1850,7 @@ fn idioms_kanyouku_and_yojijukugo_drill_tests() {
             IdiomKind::Yojijukugo => yoj_count += 1,
         }
     }
-    assert!(kan_count >= 40 && yoj_count >= 30);
+    assert!(kan_count >= 60 && yoj_count >= 44);
 
     let empty = std::collections::BTreeMap::new();
     assert!(build_idiom_drill_adaptive(JlptLevel::N5, 1, 0, &empty).is_empty());
