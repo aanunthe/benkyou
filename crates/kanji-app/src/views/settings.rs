@@ -127,7 +127,7 @@ pub fn SettingsView(mut state: AppState) -> Element {
                         div { "Word-level furigana: JmdictFurigana by Doublevil." }
                         div { "Example sentences: Tatoeba contributors via JMdict." }
                         div { "JLPT kanji classification: Jonathan Waller JLPT lists via davidluzgouveia/kanji-data." }
-                        div { "Japanese typeface: Klee One by Fontworks." }
+                        div { "Japanese typefaces: Klee One by Fontworks; Noto Sans CJK JP by Google and Adobe (app icon glyph)." }
                         div { "Core libraries: Rust, Dioxus, FSRS-rs, kurbo, serde, postcard, flate2, chrono, thiserror, quick-xml, and SQLite open-source contributors." }
                     }
                 }

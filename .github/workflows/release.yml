@@ -53,9 +53,10 @@ jobs:
           export CC_aarch64_linux_android="aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="llvm-ar"
           KS="$PWD/android-release.jks"
+          REBUILT_APK="dist/Benkyou-android-rebuilt.apk"
           ALIGNED="dist/Benkyou-android-aligned.apk"
           SIGNED="dist/Benkyou-android.apk"
-          trap 'rm -f "$KS" "$ALIGNED"; git checkout -- Dioxus.toml' EXIT
+          trap 'rm -f "$KS" "$REBUILT_APK" "$ALIGNED"; git checkout -- Dioxus.toml' EXIT
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo -n "$ANDROID_KEYSTORE_BASE64" | base64 --decode -o "$KS"
             KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
@@ -83,8 +84,9 @@ jobs:
           PY
           dx bundle --platform android --release --package-types apk --target aarch64-linux-android --no-default-features --features mobile -p benkyou
           mkdir -p dist
-          APK=$(find target/dx/benkyou/release/android -name "*.apk" -print -quit)
-          test -n "$APK"
+          bash scripts/apply-android-icons.sh target/dx/benkyou/release/android "$REBUILT_APK"
+          APK="$REBUILT_APK"
+          test -f "$APK"
           if "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"; then
             cp "$APK" "$SIGNED"
           else
@@ -95,11 +97,7 @@ jobs:
               --out "$SIGNED" "$ALIGNED"
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$SIGNED"
           fi
-          unzip -l "$SIGNED" | grep -q "lib/arm64-v8a/libmain.so"
-          if unzip -l "$SIGNED" | grep -Eq "assets/(manifest\.bin|pack_n[1-5]\.bin)"; then
-            echo "error: curriculum packs must be embedded in libmain.so, not unpacked in APK assets/" >&2
-            exit 1
-          fi
+          python3 scripts/verify-apk-icons.py "$SIGNED"
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
@@ -137,8 +135,13 @@ jobs:
           APP=$(find target/dx/benkyou/release/ios -maxdepth 4 -name "*.app" -print -quit)
           test -n "$APP"
           cp -R "$APP" dist/Payload/
+          PAYLOAD_APP=$(find dist/Payload -maxdepth 1 -name "*.app" -print -quit)
+          test -n "$PAYLOAD_APP"
+          bash scripts/apply-ios-icons.sh "$PAYLOAD_APP"
           (cd dist && zip -qr Benkyou-ios-unsigned.ipa Payload)
           test -f dist/Benkyou-ios-unsigned.ipa
+          IPA_LIST=$(unzip -l dist/Benkyou-ios-unsigned.ipa)
+          echo "$IPA_LIST" | grep -q "Assets.car"
       - name: Optional TestFlight sign & upload (when Apple secrets are configured)
         env:
           SIGNING_CERTIFICATE_BASE64: ${{ secrets.SIGNING_CERTIFICATE_BASE64 }}
