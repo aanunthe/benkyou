@@ -498,6 +498,263 @@ pub const CONFUSABLE_GROUPS: &[ConfusableGroup] = &[
         literals: &["済", "斉", "剤", "斎"],
         tip: "斉 is base (even/uniform); 氵(settle/done); 刂 right(medicine/agent); 示 inside(study/purify).",
     },
+    // Wave 7 N3-N1 lookalike groups (64)
+    ConfusableGroup {
+        literals: &["相", "箱", "想", "霜"],
+        tip: "相 (mutual) is the base: ⺮ top(box), 心 bottom(thought), 雨 top(frost).",
+    },
+    ConfusableGroup {
+        literals: &["受", "授", "愛", "憂"],
+        tip: "受=爪+冖+又(receive); 授 adds 扌(grant); 愛 adds 心+夂(love); 憂 adds 頁-like top+心(grief).",
+    },
+    ConfusableGroup {
+        literals: &["段", "断", "鍛", "団"],
+        tip: "段 pairs ⺁+殳(step); 断 pairs 継-left+斤(sever); 鍛 pairs 金+段(forge); 団 puts 寸 inside 囗(group).",
+    },
+    ConfusableGroup {
+        literals: &["付", "府", "符", "腐"],
+        tip: "付 (attach) is base: 广(prefecture/office), ⺮(tally/symbol), 府+肉(rot/tofu).",
+    },
+    ConfusableGroup {
+        literals: &["非", "悲", "俳", "排", "輩"],
+        tip: "All share 非: 心 bottom(sad), 亻(haiku/actor), 扌(exclude), 車 bottom(fellow/senior).",
+    },
+    ConfusableGroup {
+        literals: &["失", "矢", "知", "秩"],
+        tip: "矢 stops at top bar (arrow); 失 pokes above top bar (lose); 知=矢+口(know); 秩=禾+失(order/rank).",
+    },
+    ConfusableGroup {
+        literals: &["領", "鈴", "齢", "零"],
+        tip: "All share 令: 頁(territory/collar), 金(bell), 歯(age), 雨 top(zero).",
+    },
+    ConfusableGroup {
+        literals: &["共", "供", "洪", "恭"],
+        tip: "共 (together) is base: 亻(supply/offer), 氵(flood), 心-like bottom ⺗(reverent).",
+    },
+    ConfusableGroup {
+        literals: &["登", "澄", "灯", "証"],
+        tip: "登 pairs 癶+豆(climb); 澄 adds 氵(clear); 灯 pairs 火+丁(lamp); 証 pairs 言+正(proof).",
+    },
+    ConfusableGroup {
+        literals: &["油", "抽", "宙", "届"],
+        tip: "由 pokes up inside 油(氵 oil), 抽(扌 draw out), 宙(宀 cosmos); 届 puts 由 inside 尸(deliver).",
+    },
+    ConfusableGroup {
+        literals: &["伸", "神", "紳", "押"],
+        tip: "申 pokes up & down: 伸(亻 stretch), 神(礻 deity), 紳(糸 gentleman); 押 uses 甲 inside 扌(push).",
+    },
+    ConfusableGroup {
+        literals: &["占", "点", "店", "粘"],
+        tip: "占 (occupy/fortune) is base: 灬(point/dot), 广(shop), 米(sticky).",
+    },
+    ConfusableGroup {
+        literals: &["票", "標", "漂"],
+        tip: "票 (ballot/ticket) is base: 木(mark/standard), 氵(drift/float).",
+    },
+    ConfusableGroup {
+        literals: &["宣", "垣", "恒"],
+        tip: "亘 sits beneath 宀 in 宣(proclaim), beside 土 in 垣(fence), and beside 忄 in 恒(constant).",
+    },
+    ConfusableGroup {
+        literals: &["査", "昼", "但", "担"],
+        tip: "Check frame around 日/旦: 査(木+且 inspect), 昼(尺+旦 noon), 但(亻+旦 however), 担(扌+旦 carry).",
+    },
+    ConfusableGroup {
+        literals: &["単", "弾", "禅", "戦"],
+        tip: "All share 単: alone(single), 弓(bullet/bounce), 礻(Zen), 戈 right(battle).",
+    },
+    ConfusableGroup {
+        literals: &["発", "廃", "登"],
+        tip: "発 uses 癶 over 𠄎 (depart/emit); 廃 puts 発 under 广 (abolish); 登 uses 癶 over 豆 (ascend).",
+    },
+    ConfusableGroup {
+        literals: &["復", "腹", "覆", "履"],
+        tip: "复 appears in 復(彳 restore), 腹(月 belly), 覆(覀+彳 cover/overturn); 履 puts 彳+復 under 尸(wear shoes).",
+    },
+    ConfusableGroup {
+        literals: &["従", "縦", "徒", "途"],
+        tip: "従(彳 follow), 縦(糸 vertical), 徒(彳+走 follower/pupil), 途(辶+余 route).",
+    },
+    ConfusableGroup {
+        literals: &["須", "順", "煩", "頒"],
+        tip: "All end in 頁: 彡(necessary), 川(order), 火(trouble/annoy), 分(distribute).",
+    },
+    ConfusableGroup {
+        literals: &["揚", "場", "湯", "腸", "陽"],
+        tip: "All share 昜 right: 扌(raise), 土(place), 氵(hot water), 月(intestine), 阝(sun).",
+    },
+    ConfusableGroup {
+        literals: &["評", "坪", "平"],
+        tip: "平 (flat/even) is base: 言(evaluate), 土(tsubo area unit).",
+    },
+    ConfusableGroup {
+        literals: &["維", "唯", "推", "誰", "堆"],
+        tip: "All share 隹: 糸(maintain), 口(solely), 扌(infer/push), 言(who), 土(heap/pile).",
+    },
+    ConfusableGroup {
+        literals: &["協", "脅", "脇"],
+        tip: "All hold three 力: 十 left(cooperate), 月 below(threaten), 月 left(side/armpit).",
+    },
+    ConfusableGroup {
+        literals: &["拡", "鉱", "広"],
+        tip: "広 stands open (wide); 拡 pairs 扌+広(expand); 鉱 pairs 金+広(mineral/ore).",
+    },
+    ConfusableGroup {
+        literals: &["紹", "超", "越", "趣"],
+        tip: "走 wraps right components: 超(召 surpass), 越(戉 cross over), 趣(取 gist/taste); 紹 uses 糸+召(introduce).",
+    },
+    ConfusableGroup {
+        literals: &["誘", "透", "秀"],
+        tip: "秀 (excel) is base: 透 adds 辶(transparent); 誘 pairs 言+秀(invite/lure).",
+    },
+    ConfusableGroup {
+        literals: &["契", "喫"],
+        tip: "契 pairs 丰+刀 over 大(contract/pledge); 喫 adds 口 left(smoke/drink/tea).",
+    },
+    ConfusableGroup {
+        literals: &["偶", "遇", "隅", "愚"],
+        tip: "All share 禺: 亻(even/chance), 辶(treat/meet), 阝 left(corner), 心 bottom(foolish).",
+    },
+    ConfusableGroup {
+        literals: &["偏", "編", "遍"],
+        tip: "All share 扁: 亻(bias/lean), 糸(compile/knit), 辶(everywhere/times).",
+    },
+    ConfusableGroup {
+        literals: &["偵", "訂", "頂", "項"],
+        tip: "丁 appears in 訂(言 revise), 頂(頁 peak/receive humbly); 偵 uses 亻+貞(spy); 項 pairs 工+頁(item/clause).",
+    },
+    ConfusableGroup {
+        literals: &["傍", "坊", "紡", "房"],
+        tip: "傍=亻+旁(beside); 坊=土+方(monk/boy); 紡=糸+方(spin yarn); 房=戸+方(chamber/bunch).",
+    },
+    ConfusableGroup {
+        literals: &["較", "郊", "校", "絞"],
+        tip: "All share 交: 車(compare), 阝 right(suburbs), 木(school), 糸(wring).",
+    },
+    ConfusableGroup {
+        literals: &["墜", "隊", "遂", "堕"],
+        tip: "隊=阝+豕(squad), 遂=辶+豕(accomplish), 墜=隊+土(crash/fall), 堕=阝+有/土(degenerate).",
+    },
+    ConfusableGroup {
+        literals: &["懇", "墾", "痕", "恨"],
+        tip: "All hold 艮: 心 below+豸(earnest), 土 below+豸(reclaim land), 疒(scar/trace), 忄(resent).",
+    },
+    ConfusableGroup {
+        literals: &["彫", "調", "周", "週"],
+        tip: "周 (perimeter) is base: 彡(carve), 言(tune/investigate), 辶(week).",
+    },
+    ConfusableGroup {
+        literals: &["惨", "参", "修", "診"],
+        tip: "彡 appears in 参(attend), 惨(忄 miserable), 修(亻+攸 repair/cultivate), 診(言 examine medically).",
+    },
+    ConfusableGroup {
+        literals: &["拍", "泊", "迫", "伯"],
+        tip: "All carry 白: 扌(clap/beat), 氵(stay overnight), 辶(press/approach), 亻(uncle/count).",
+    },
+    ConfusableGroup {
+        literals: &["措", "借", "錯", "惜", "昔"],
+        tip: "昔 (old days) is base: 扌(measure/set), 亻(borrow), 金(mistake/mix), 忄(regret/spare).",
+    },
+    ConfusableGroup {
+        literals: &["批", "比", "皆", "混"],
+        tip: "比 (compare) appears inside 批(扌 criticize), 皆(白 below all), and 混(氵+昆 mix).",
+    },
+    ConfusableGroup {
+        literals: &["拒", "距", "巨", "臣"],
+        tip: "巨 (giant) is base: 扌(refuse), 足(distance); 臣 looks similar but has extra inner strokes (retainer/minister).",
+    },
+    ConfusableGroup {
+        literals: &["摘", "適", "滴", "敵"],
+        tip: "All carry 商-like base 啇: 扌(pluck/cite), 辶(suitable), 氵(drop), 攵(enemy).",
+    },
+    ConfusableGroup {
+        literals: &["揮", "輝", "軍", "運"],
+        tip: "軍 (army) is base: 扌(brandish/wield), 光 left(shine), 辶(carry/luck).",
+    },
+    ConfusableGroup {
+        literals: &["捕", "補", "舗", "浦"],
+        tip: "All share 甫: 扌(catch), 衤(supplement), 舎-like left(shop/pave), 氵(inlet/bay).",
+    },
+    ConfusableGroup {
+        literals: &["擬", "疑", "凝", "痴"],
+        tip: "疑 (doubt) is base: 扌(imitate/mock), 冫(congeal/focus); 痴 puts 知 inside 疒(foolish).",
+    },
+    ConfusableGroup {
+        literals: &["枠", "粋", "砕", "酔"],
+        tip: "卒/卆 appears right in 粋(米 pure), 砕(石 smash), 酔(酉 drunk); 枠 pairs 木+九+十(frame).",
+    },
+    ConfusableGroup {
+        literals: &["枢", "殴", "欧", "駆"],
+        tip: "All carry 区 left: 木(pivot/hinge), 殳(strike), 欠(Europe), 馬(drive/gallop).",
+    },
+    ConfusableGroup {
+        literals: &["核", "刻", "該"],
+        tip: "All share 亥: 木(core/nucleus), 刂 right(carve/time), 言(applicable).",
+    },
+    ConfusableGroup {
+        literals: &["欄", "簡", "閑", "潤"],
+        tip: "門 appears in 欄(木 column/field), 簡(⺮ simple), 閑(木 quiet/idle), 潤(氵+王 moist/enrich).",
+    },
+    ConfusableGroup {
+        literals: &["濯", "躍", "曜"],
+        tip: "All share 翟 right: 氵(rinse/wash), 足(leap), 日(day of week).",
+    },
+    ConfusableGroup {
+        literals: &["稿", "高", "豪"],
+        tip: "高 (tall) is base: 稿 adds 禾(draft/manuscript); 豪 adds 豕 below(grand/powerful).",
+    },
+    ConfusableGroup {
+        literals: &["穏", "隠"],
+        tip: "穏 pairs 禾+急(calm/steady); 隠 pairs 阝+急(hide/conceal).",
+    },
+    ConfusableGroup {
+        literals: &["窮", "究", "空", "突"],
+        tip: "All sit under 穴 (cave): 九(research), 工(empty/sky), 大/犬(thrust/sudden), 身+弓(extreme/impoverished).",
+    },
+    ConfusableGroup {
+        literals: &["綿", "錦", "線", "泉"],
+        tip: "泉 (spring) gives 線(糸 line); 白+巾 gives 綿(糸 cotton) and 錦(金 brocade).",
+    },
+    ConfusableGroup {
+        literals: &["縮", "宿", "粛"],
+        tip: "宿 (lodging) puts 亻+百 under 宀; 縮 adds 糸 left(shrink); 粛 has a symmetric grid(solemn).",
+    },
+    ConfusableGroup {
+        literals: &["援", "暖", "緩"],
+        tip: "All share 爰 right: 扌(assist), 日(warm), 糸(loose/gentle).",
+    },
+    ConfusableGroup {
+        literals: &["既", "即", "節", "郷"],
+        tip: "Check the right side of 艮/良: 即(卩 immediate), 節(⺮+即 section/season), 郷(home town), 既(already).",
+    },
+    ConfusableGroup {
+        literals: &["訴", "斥", "所"],
+        tip: "斤 appears in 所(戸 place), 斥(dot inside reject), and 訴(言+斥 sue/appeal).",
+    },
+    ConfusableGroup {
+        literals: &["険", "倹", "謙", "嫌"],
+        tip: "All hold 僉/兼 right: 阝(steep/risky), 亻(frugal), 言(humble), 女(dislike).",
+    },
+    ConfusableGroup {
+        literals: &["添", "慕", "幕"],
+        tip: "Check bottom of 大/莫: 添(氵+忝 append), 慕(莫+⺗ long for), 幕(莫+巾 curtain).",
+    },
+    ConfusableGroup {
+        literals: &["滞", "帯", "締", "帝"],
+        tip: "帝 (emperor) forms 締(糸 tighten); 帯 (sash/belt) adds 氵 in 滞(stagnate/delay).",
+    },
+    ConfusableGroup {
+        literals: &["偽", "為", "儀", "犠"],
+        tip: "為 (act/sake) adds 亻 in 偽(fake); 義 adds 亻 in 儀(ceremony) and 牛 in 犠(sacrifice).",
+    },
+    ConfusableGroup {
+        literals: &["励", "厳", "圧", "厚"],
+        tip: "All tuck parts under 厂: 励(+万/力 encourage), 厳(strict), 圧(土 press), 厚(日+子 thick).",
+    },
+    ConfusableGroup {
+        literals: &["聴", "庁", "徳", "得"],
+        tip: "聴(耳+心 listen), 庁(广+丁 agency/hall), 徳(彳+十+四+心 virtue), 得(彳+日+寸 obtain).",
+    },
 ];
 
 /// Returns deduplicated lookalike peers for `literal`, never including `literal` itself.

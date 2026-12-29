@@ -1355,7 +1355,7 @@ const fn keigo(
     }
 }
 
-/// 43 honorific, humble, courteous (`丁重語`), and beautified (`美化語`) entries across N5-N1.
+/// 63 honorific, humble, courteous (`丁重語`), and beautified (`美化語`) entries across N5-N1.
 pub const KEIGO_BANK: &[KeigoEntry] = &[
     keigo(JlptLevel::N4, KeigoRegister::Honorific, "行く", "いく", "to go", "いらっしゃる", "いらっしゃる", "いらっしゃいます", "いらっしゃいます", &["おいでになる", "おいでになります"], "Irregular honorific shared by 行く, 来る, and いる."),
     keigo(JlptLevel::N4, KeigoRegister::Humble, "行く", "いく", "to go", "参る", "まいる", "参ります", "まいります", &["伺う", "うかがう", "伺います", "うかがいます"], "参る (go/come) or 伺う (visit someone's place)."),
@@ -1403,6 +1403,27 @@ pub const KEIGO_BANK: &[KeigoEntry] = &[
     keigo(JlptLevel::N5, KeigoRegister::Bikago, "金", "かね", "money", "お金", "おかね", "お金", "おかね", &["おかね"], "美化語: standard polite word for money in everyday speech."),
     keigo(JlptLevel::N4, KeigoRegister::Bikago, "飯", "めし", "meal / rice", "ご飯", "ごはん", "ご飯", "ごはん", &["ごはん", "御飯"], "美化語: polite prefix ご softens plain 飯."),
     keigo(JlptLevel::N4, KeigoRegister::Bikago, "茶", "ちゃ", "tea", "お茶", "おちゃ", "お茶", "おちゃ", &["おちゃ"], "美化語: polite prefix お used routinely for tea."),
+    // Wave 7 expansion (+20 -> 63 total across all 4 registers)
+    keigo(JlptLevel::N3, KeigoRegister::Honorific, "待つ", "まつ", "to wait", "お待ちになる", "おまちになる", "お待ちになります", "おまちになります", &["おまちになる", "おまちになります"], "Regular お + ます-stem + になる honorific for waiting."),
+    keigo(JlptLevel::N3, KeigoRegister::Honorific, "書く", "かく", "to write", "お書きになる", "おかきになる", "お書きになります", "おかきになります", &["おかきになる", "おかきになります"], "Regular honorific for writing."),
+    keigo(JlptLevel::N3, KeigoRegister::Honorific, "話す", "はなす", "to speak", "お話しになる", "おはなしになる", "お話しになります", "おはなしになります", &["おはなしになる", "おはなしになります"], "Regular honorific for speaking."),
+    keigo(JlptLevel::N3, KeigoRegister::Honorific, "帰る", "かえる", "to return home", "お帰りになる", "おかえりになる", "お帰りになります", "おかえりになります", &["おかえりになる", "おかえりになります"], "Polite honorific for returning home or leaving."),
+    keigo(JlptLevel::N3, KeigoRegister::Honorific, "使う", "つかう", "to use", "お使いになる", "おつかいになる", "お使いになります", "おつかいになります", &["おつかいになる", "おつかいになります"], "Regular honorific for using something."),
+    keigo(JlptLevel::N2, KeigoRegister::Honorific, "買う", "かう", "to buy / purchase", "お買い求めになる", "おかいもとめになる", "お買い求めになります", "おかいもとめになります", &["お買いになる", "おかいになる", "おかいもとめになる"], "Retail/business honorific frequently seen in shops."),
+    keigo(JlptLevel::N2, KeigoRegister::Honorific, "喜ぶ", "よろこぶ", "to be glad / rejoice", "お喜びになる", "およろこびになる", "お喜びになります", "およろこびになります", &["およろこびになる", "およろこびになります"], "Honorific expressing a superior's delight."),
+    keigo(JlptLevel::N3, KeigoRegister::Humble, "待つ", "まつ", "to wait", "お待ちする", "おまちする", "お待ちします", "おまちします", &["お待ちいたす", "お待ちいたします", "おまちいたします"], "Standard humble form when waiting for a superior or guest."),
+    keigo(JlptLevel::N3, KeigoRegister::Humble, "伝える", "つたえる", "to convey / tell", "お伝えする", "おつたえする", "お伝えします", "おつたえします", &["申し伝える", "もうしつたえる", "申し伝えます"], "Humble verb for passing along a message."),
+    keigo(JlptLevel::N3, KeigoRegister::Humble, "届ける", "とどける", "to deliver", "お届けする", "おとどけする", "お届けします", "おとどけします", &["おとどけする", "おとどけします"], "Polite humble phrasing for delivering an item."),
+    keigo(JlptLevel::N3, KeigoRegister::Humble, "話す", "はなす", "to speak", "お話しする", "おはなしする", "お話しします", "おはなしします", &["おはなしする", "おはなしします"], "Humble verb for speaking to a superior or client."),
+    keigo(JlptLevel::N3, KeigoRegister::Humble, "持つ", "もつ", "to hold / carry", "お持ちする", "おもちする", "お持ちします", "おもちします", &["おもちする", "おもちします"], "Standard humble form when carrying something for someone."),
+    keigo(JlptLevel::N2, KeigoRegister::Humble, "受け取る", "うけとる", "to receive", "拝受する", "はいじゅする", "拝受します", "はいじゅします", &["お受け取りする", "おうけとりする", "お受け取りします", "頂戴する"], "Formal written humble verb acknowledging receipt."),
+    keigo(JlptLevel::N1, KeigoRegister::Humble, "聴く", "きく", "to listen carefully", "拝聴する", "はいちょうする", "拝聴します", "はいちょうします", &["拝聴いたす", "はいちょうする", "はいちょうします"], "Formal humble verb for attending a lecture or speech."),
+    keigo(JlptLevel::N4, KeigoRegister::Teichou, "です", "です", "to be (courteous)", "でござる", "でござる", "でございます", "でございます", &["でございます"], "丁重語: courteous copula widely used in service and formal speech."),
+    keigo(JlptLevel::N3, KeigoRegister::Teichou, "知っている", "しっている", "to know (courteous)", "存じている", "ぞんじている", "存じております", "ぞんじております", &["ぞんじております", "存じておる"], "丁重語: courteous expression for holding knowledge of a fact."),
+    keigo(JlptLevel::N2, KeigoRegister::Teichou, "住む", "すむ", "to live / reside (courteous)", "住んでおる", "すんでおる", "住んでおります", "すんでおります", &["すんでおります"], "丁重語: courteous description of one's own residence."),
+    keigo(JlptLevel::N5, KeigoRegister::Bikago, "水", "みず", "water", "お水", "おみず", "お水", "おみず", &["おみず"], "美化語: polite prefix お adds softness in everyday conversation."),
+    keigo(JlptLevel::N5, KeigoRegister::Bikago, "料理", "りょうり", "cooking / dish", "お料理", "おりょうり", "お料理", "おりょうり", &["おりょうり"], "美化語: refined everyday term for food or cooking."),
+    keigo(JlptLevel::N5, KeigoRegister::Bikago, "花", "はな", "flower", "お花", "おはな", "お花", "おはな", &["おはな"], "美化語: polite prefix お commonly attached to flowers."),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -895,31 +895,46 @@ fn conjugation_engine_and_confusable_matrix() {
     assert!(t_drill.iter().all(|p| p.level == JlptLevel::N5 && p.matches_choice(p.expected_index)));
     assert!(t_drill.iter().all(|p| !p.matches_choice(1 - p.expected_index)));
 
-    // Keigo bank (>=40 entries across all 4 registers & >=25 distinct verbs).
+    // Keigo bank (>=60 entries across all 4 registers & >=38 distinct verbs/nouns).
     assert!(
-        KEIGO_BANK.len() >= 40,
-        "expected >=40 keigo entries, got {}",
+        KEIGO_BANK.len() >= 60,
+        "expected >=60 keigo entries, got {}",
         KEIGO_BANK.len()
     );
     let keigo_verbs: std::collections::HashSet<&str> =
         KEIGO_BANK.iter().map(|e| e.base_kanji).collect();
     assert!(
-        keigo_verbs.len() >= 25,
-        "expected >=25 distinct keigo verbs/nouns, got {}",
+        keigo_verbs.len() >= 38,
+        "expected >=38 distinct keigo verbs/nouns, got {}",
         keigo_verbs.len()
     );
+    let mut seen_keigo = std::collections::HashSet::new();
+    for e in KEIGO_BANK {
+        assert!(
+            seen_keigo.insert((e.register, e.base_kanji, e.plain_kanji)),
+            "duplicate keigo entry: {:?} {} {}",
+            e.register,
+            e.base_kanji,
+            e.plain_kanji
+        );
+        assert!(!e.base_kana.is_empty() && !e.meaning.is_empty() && !e.note.is_empty());
+        assert!(!e.plain_kana.is_empty() && !e.polite_kanji.is_empty() && !e.polite_kana.is_empty());
+    }
     let keigo_regs: std::collections::HashSet<_> =
         KEIGO_BANK.iter().map(|e| e.register).collect();
     assert_eq!(keigo_regs.len(), 4, "expected all 4 keigo registers (Honorific/Humble/Teichou/Bikago)");
+    let k_all = build_keigo_drill(JlptLevel::N1, 99, 100);
+    assert_eq!(k_all.len(), KEIGO_BANK.len());
+    for kp in &k_all {
+        assert!(kp.matches_input(&kp.expected_plain_kanji));
+        assert!(kp.matches_input(&kp.expected_plain_kana));
+        assert!(kp.matches_input(&kp.expected_polite_kanji));
+        assert!(kp.matches_input(&kp.expected_polite_kana));
+        assert!(!kp.matches_input("でたらめ"));
+    }
     let k_n5 = build_keigo_drill(JlptLevel::N5, 77, 16);
     assert!(!k_n5.is_empty());
     assert!(k_n5.iter().all(|p| p.level <= JlptLevel::N4));
-    let k_sample = &k_n5[0];
-    assert!(k_sample.matches_input(&k_sample.expected_plain_kanji));
-    assert!(k_sample.matches_input(&k_sample.expected_plain_kana));
-    assert!(k_sample.matches_input(&k_sample.expected_polite_kanji));
-    assert!(k_sample.matches_input(&k_sample.expected_polite_kana));
-    assert!(!k_sample.matches_input("でたらめ"));
 
     // Confusable matrix & distractor priority + adaptive queue scheduling.
     let (manifest, _) = load_all_items();
@@ -940,8 +955,8 @@ fn conjugation_engine_and_confusable_matrix() {
     {
         use kanji_core::CONFUSABLE_GROUPS;
         assert!(
-            CONFUSABLE_GROUPS.len() >= 105,
-            "expected >=105 confusable groups, got {}",
+            CONFUSABLE_GROUPS.len() >= 180,
+            "expected >=180 confusable groups, got {}",
             CONFUSABLE_GROUPS.len()
         );
         let mut seen_sets = std::collections::HashSet::new();
