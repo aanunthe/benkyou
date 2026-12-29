@@ -12,6 +12,7 @@ pub mod model;
 pub mod nuances;
 pub mod onomatopoeia;
 pub mod pack;
+pub mod particles;
 pub mod planner;
 pub mod radicals;
 pub mod reading;
@@ -57,6 +58,9 @@ pub use onomatopoeia::{
 };
 pub use pack::{
     decode_manifest, decode_pack, encode_manifest, encode_pack, CurriculumCache, PackError,
+};
+pub use particles::{
+    build_particle_drill_adaptive, ParticleEntry, ParticleKind, ParticlePrompt, PARTICLE_BANK,
 };
 pub use planner::{
     compute_plan_projection, upcoming_jlpt_dates, CertificationPlan, PaceAssessment,

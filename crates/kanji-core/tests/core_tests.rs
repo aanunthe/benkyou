@@ -2016,8 +2016,9 @@ fn all_wave6_drill_engines_smoke_and_invariants() {
     use kanji_core::{
         build_conjugation_drill_adaptive, build_counter_drill_adaptive, build_idiom_drill_adaptive,
         build_keigo_drill, build_mimetic_drill_adaptive, build_nuance_drill_adaptive,
-        build_reading_drill, build_transitivity_drill, confusable_peers, radical_by_number,
-        AdaptiveProfile, BackupSnapshot, CurriculumStage, ThemeMode,
+        build_particle_drill_adaptive, build_reading_drill, build_transitivity_drill,
+        confusable_peers, radical_by_number, AdaptiveProfile, BackupSnapshot, CurriculumStage,
+        ThemeMode,
     };
 
     let mut weak = std::collections::BTreeMap::new();
@@ -2026,6 +2027,7 @@ fn all_wave6_drill_engines_smoke_and_invariants() {
     weak.insert("nuance_homophone".to_string(), 3);
     weak.insert("mimetic_gijougo".to_string(), 3);
     weak.insert("idiom_yojijukugo".to_string(), 4);
+    weak.insert("particle_case".to_string(), 4);
 
     for lvl in JlptLevel::ALL {
         let seed = 20261229u64 ^ ((lvl as u64 + 1) * 97);
@@ -2059,6 +2061,10 @@ fn all_wave6_drill_engines_smoke_and_invariants() {
             build_idiom_drill_adaptive(lvl, seed, 10, &weak),
             build_idiom_drill_adaptive(lvl, seed, 10, &weak)
         );
+        assert_eq!(
+            build_particle_drill_adaptive(lvl, seed, 10, &weak),
+            build_particle_drill_adaptive(lvl, seed, 10, &weak)
+        );
 
         // Zero-count safety.
         assert!(build_conjugation_drill_adaptive(lvl, seed, 0, &weak).is_empty());
@@ -2069,6 +2075,7 @@ fn all_wave6_drill_engines_smoke_and_invariants() {
         assert!(build_nuance_drill_adaptive(lvl, seed, 0, &weak).is_empty());
         assert!(build_mimetic_drill_adaptive(lvl, seed, 0, &weak).is_empty());
         assert!(build_idiom_drill_adaptive(lvl, seed, 0, &weak).is_empty());
+        assert!(build_particle_drill_adaptive(lvl, seed, 0, &weak).is_empty());
     }
 
     assert!(radical_by_number(85).is_some());
@@ -2582,4 +2589,103 @@ fn pack_decoders_accept_both_gzip_and_raw_postcard_and_reject_corrupt() {
 
     assert!(decode_manifest(b"not valid data").is_err());
     assert!(decode_pack(b"not valid data").is_err());
+}
+
+#[test]
+fn particles_and_connectors_drill_scoping_uniqueness_and_adaptive() {
+    use kanji_core::{build_particle_drill_adaptive, ParticleKind, PARTICLE_BANK};
+    use std::collections::{BTreeMap, HashSet};
+
+    assert!(PARTICLE_BANK.len() >= 90, "expected >= 90 particle entries");
+    assert_eq!(PARTICLE_BANK.len(), 96);
+
+    let mut seen_ids = HashSet::new();
+    let mut by_level: BTreeMap<JlptLevel, usize> = BTreeMap::new();
+    let mut by_kind: BTreeMap<ParticleKind, usize> = BTreeMap::new();
+
+    for entry in PARTICLE_BANK {
+        assert!(
+            seen_ids.insert(entry.id),
+            "duplicate particle entry id: {}",
+            entry.id
+        );
+        assert_eq!(
+            entry.cloze_jp.matches("＿＿").count(),
+            1,
+            "cloze_jp must contain exactly one blank for {}",
+            entry.id
+        );
+        assert!(!entry.meaning.trim().is_empty(), "empty meaning: {}", entry.id);
+        assert!(!entry.cloze_en.trim().is_empty(), "empty cloze_en: {}", entry.id);
+        assert!(!entry.note.trim().is_empty(), "empty note: {}", entry.id);
+
+        let mut opts = HashSet::new();
+        assert!(!entry.expected.trim().is_empty());
+        assert!(opts.insert(entry.expected), "duplicate expected in {}", entry.id);
+        for d in entry.distractors {
+            assert!(!d.trim().is_empty(), "empty distractor in {}", entry.id);
+            assert!(
+                opts.insert(d),
+                "duplicate choice '{d}' in particle entry {}",
+                entry.id
+            );
+        }
+        assert_eq!(opts.len(), 4);
+        *by_level.entry(entry.level).or_insert(0) += 1;
+        *by_kind.entry(entry.kind).or_insert(0) += 1;
+    }
+
+    for lvl in JlptLevel::ALL {
+        assert!(
+            by_level.get(&lvl).copied().unwrap_or(0) >= 15,
+            "expected >= 15 particle entries at {lvl}"
+        );
+    }
+    for kind in [
+        ParticleKind::CaseParticle,
+        ParticleKind::ClauseConnector,
+        ParticleKind::DiscourseConnector,
+    ] {
+        assert!(
+            by_kind.get(&kind).copied().unwrap_or(0) >= 20,
+            "expected >= 20 entries for {:?}",
+            kind
+        );
+    }
+
+    let empty_weak = BTreeMap::new();
+    for lvl in JlptLevel::ALL {
+        let a = build_particle_drill_adaptive(lvl, 20261229, 20, &empty_weak);
+        let b = build_particle_drill_adaptive(lvl, 20261229, 20, &empty_weak);
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 20);
+        assert!(build_particle_drill_adaptive(lvl, 42, 0, &empty_weak).is_empty());
+        for p in &a {
+            assert!(p.level <= lvl, "level leak: {} > {}", p.level, lvl);
+            assert!(p.matches_choice(p.correct_index));
+            assert_eq!(p.choices[p.correct_index], p.expected);
+            let uniq: HashSet<&str> = p.choices.iter().map(|s| s.as_str()).collect();
+            assert_eq!(uniq.len(), 4);
+        }
+    }
+
+    // Weak category prioritization check across multiple seeds.
+    let mut weak = BTreeMap::new();
+    weak.insert(ParticleKind::CaseParticle.code().to_string(), 6);
+    let mut boosted_hits = 0usize;
+    let mut baseline_hits = 0usize;
+    for seed in 1u64..=12 {
+        boosted_hits += build_particle_drill_adaptive(JlptLevel::N1, seed, 16, &weak)
+            .iter()
+            .filter(|p| p.kind == ParticleKind::CaseParticle)
+            .count();
+        baseline_hits += build_particle_drill_adaptive(JlptLevel::N1, seed, 16, &empty_weak)
+            .iter()
+            .filter(|p| p.kind == ParticleKind::CaseParticle)
+            .count();
+    }
+    assert!(
+        boosted_hits > baseline_hits,
+        "weakness boost failed: boosted={boosted_hits} baseline={baseline_hits}"
+    );
 }

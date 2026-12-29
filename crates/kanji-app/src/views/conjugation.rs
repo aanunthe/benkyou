@@ -4,7 +4,8 @@ use dioxus::prelude::*;
 use kanji_core::{
     build_conjugation_drill_adaptive, build_counter_drill_adaptive, build_idiom_drill_adaptive,
     build_keigo_drill, build_mimetic_drill_adaptive, build_nuance_drill_adaptive,
-    build_transitivity_drill, romaji_to_hiragana, summarize_level, JlptLevel,
+    build_particle_drill_adaptive, build_transitivity_drill, romaji_to_hiragana, summarize_level,
+    JlptLevel,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,10 +17,11 @@ enum DrillMode {
     Nuances,
     Mimetics,
     Idioms,
+    Particles,
 }
 
 impl DrillMode {
-    const ALL: [DrillMode; 7] = [
+    const ALL: [DrillMode; 8] = [
         DrillMode::Inflections,
         DrillMode::Transitivity,
         DrillMode::Keigo,
@@ -27,6 +29,7 @@ impl DrillMode {
         DrillMode::Nuances,
         DrillMode::Mimetics,
         DrillMode::Idioms,
+        DrillMode::Particles,
     ];
 
     fn label(self) -> &'static str {
@@ -38,6 +41,7 @@ impl DrillMode {
             DrillMode::Nuances => "Nuances",
             DrillMode::Mimetics => "Mimetics",
             DrillMode::Idioms => "Idioms",
+            DrillMode::Particles => "Particles",
         }
     }
 }
@@ -74,6 +78,8 @@ pub fn ConjugationView(mut state: AppState) -> Element {
         use_signal(|| build_mimetic_drill_adaptive(max_level, *set_seed.read(), 16, &init_weak));
     let mut idiom_prompts =
         use_signal(|| build_idiom_drill_adaptive(max_level, *set_seed.read(), 16, &init_weak));
+    let mut particle_prompts =
+        use_signal(|| build_particle_drill_adaptive(max_level, *set_seed.read(), 16, &init_weak));
     let mut idx = use_signal(|| 0usize);
     let mut answer_input = use_signal(String::new);
     let mut revealed = use_signal(|| false);
@@ -92,6 +98,7 @@ pub fn ConjugationView(mut state: AppState) -> Element {
         DrillMode::Nuances => nuance_prompts.read().len(),
         DrillMode::Mimetics => mimetic_prompts.read().len(),
         DrillMode::Idioms => idiom_prompts.read().len(),
+        DrillMode::Particles => particle_prompts.read().len(),
     };
     let is_rev = *revealed.read();
     let preview_kana = romaji_to_hiragana(&answer_input.read());
@@ -127,6 +134,9 @@ pub fn ConjugationView(mut state: AppState) -> Element {
             }
             DrillMode::Idioms => {
                 idiom_prompts.set(build_idiom_drill_adaptive(max_level, seed, 16, &weak));
+            }
+            DrillMode::Particles => {
+                particle_prompts.set(build_particle_drill_adaptive(max_level, seed, 16, &weak));
             }
         }
         mode.set(target_mode);
@@ -166,6 +176,7 @@ pub fn ConjugationView(mut state: AppState) -> Element {
             DrillMode::Nuances => "Nuances complete",
             DrillMode::Mimetics => "Mimetics complete",
             DrillMode::Idioms => "Idioms complete",
+            DrillMode::Particles => "Particles complete",
         };
         return rsx! {
             div { class: "stack-md",
@@ -957,6 +968,98 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                         div { class: "formation-box",
                             div { class: "caption muted jp", lang: "ja",
                                 "{prompt.expected}（{prompt.reading}）  {prompt.meaning}"
+                            }
+                            div { class: "caption quiet", "{prompt.note}" }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "btn btn-primary btn-block",
+                            "data-kbd": "enter",
+                            onclick: move |_| {
+                                let next_i = *idx.read() + 1;
+                                idx.set(next_i);
+                                revealed.set(false);
+                                check_status.set(None);
+                                chosen_opt.set(None);
+                                card_started_at.set(Utc::now());
+                            },
+                            if cur_num >= total_num { "Finish set" } else { "Next" }
+                        }
+                    }
+                }
+            }
+        }
+        DrillMode::Particles => {
+            let prompt = particle_prompts.read()[cur_idx].clone();
+            let stage_for_choice = prompt.stage;
+            let expected_idx = prompt.correct_index;
+            let kind_code = prompt.kind.code();
+            let choices = prompt.choices.clone();
+            let picked_idx = *chosen_opt.read();
+
+            rsx! {
+                div { class: "stack-md",
+                    {top_bar}
+
+                    div { class: "conj-card stack-sm",
+                        div { class: "row-between",
+                            span { class: "conj-form-tag", "{prompt.kind.label()}" }
+                            span { class: "caption quiet", "{prompt.level} · 助詞・接続" }
+                        }
+                        div { class: "prompt-center",
+                            div { class: "jp", lang: "ja", style: "font-size: clamp(1.35rem, 3.8vw + 0.6rem, 1.85rem); font-weight: 500; color: var(--ink); line-height: 1.55;",
+                                "{prompt.cloze_jp}"
+                            }
+                            div { class: "body-sm muted", "{prompt.cloze_en}" }
+                        }
+                    }
+
+                    if !is_rev {
+                        div { class: "grammar-choices",
+                            for (opt_i, label) in choices.into_iter().enumerate() {
+                                button {
+                                    r#type: "button",
+                                    class: "grammar-choice-btn jp",
+                                    lang: "ja",
+                                    onclick: move |_| {
+                                        let ok = opt_i == expected_idx;
+                                        let elapsed_ms = (Utc::now() - *card_started_at.read())
+                                            .num_milliseconds()
+                                            .clamp(0, 120_000) as u32;
+                                        state.record_conjugation_attempt(
+                                            stage_for_choice,
+                                            elapsed_ms,
+                                            ok,
+                                            Some(kind_code),
+                                        );
+                                        if ok {
+                                            let c = *correct_count.read() + 1;
+                                            correct_count.set(c);
+                                        }
+                                        chosen_opt.set(Some(opt_i));
+                                        check_status.set(Some(ok));
+                                        revealed.set(true);
+                                    },
+                                    "{label}"
+                                }
+                            }
+                        }
+                    } else {
+                        if let Some(ok) = *check_status.read() {
+                            div {
+                                class: if ok { "notice ok" } else { "notice error" },
+                                if ok {
+                                    "Correct: {prompt.expected} ({prompt.meaning})"
+                                } else if let Some(pi) = picked_idx {
+                                    "Picked {prompt.choices[pi]}. Expected {prompt.expected} ({prompt.meaning})."
+                                } else {
+                                    "Answer: {prompt.expected} ({prompt.meaning})."
+                                }
+                            }
+                        }
+                        div { class: "formation-box",
+                            div { class: "caption muted jp", lang: "ja",
+                                "{prompt.expected}  {prompt.meaning}"
                             }
                             div { class: "caption quiet", "{prompt.note}" }
                         }
