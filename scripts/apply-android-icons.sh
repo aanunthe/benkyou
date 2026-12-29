@@ -30,7 +30,9 @@ fi
 
 echo "Replacing launcher icons in $RES_DIR"
 find "$RES_DIR" -name '*ic_launcher*' -delete
+rmdir "$RES_DIR/drawable-v24" 2>/dev/null || true
 cp -R "$ICON_RES_DIR/." "$RES_DIR/"
+find "$RES_DIR" -maxdepth 3 -type f | sort
 
 APK_OUT_DIR="$GRADLE_DIR/app/build/outputs/apk/debug"
 if [[ -d "$APK_OUT_DIR" ]]; then
@@ -38,7 +40,7 @@ if [[ -d "$APK_OUT_DIR" ]]; then
 fi
 
 chmod +x "$GRADLE_DIR/gradlew"
-(cd "$GRADLE_DIR" && ./gradlew assembleDebug)
+(cd "$GRADLE_DIR" && ./gradlew :app:clean assembleDebug)
 
 REBUILT_APK="$(find "$APK_OUT_DIR" -maxdepth 2 -name '*.apk' -print -quit)"
 if [[ -z "$REBUILT_APK" || ! -f "$REBUILT_APK" ]]; then
