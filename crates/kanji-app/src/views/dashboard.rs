@@ -33,14 +33,17 @@ fn launch_session(mut state: AppState, session: DailySessionPlan, fallback_level
 pub fn DashboardView(mut state: AppState) -> Element {
     let mut wotd_offset = use_signal(|| 0usize);
 
-    // Recompute full-corpus summaries & pools only when manifest, progress, or adaptive state changes.
+    // Recompute full-corpus summaries & pools only when manifest, progress, adaptive state, or exam goal changes.
     let cached = use_memo(move || {
         let manifest = state.manifest.read().clone()?;
         let snapshot = state.snapshot.read();
         let adaptive = state.adaptive.read();
+        let plan = state.plan.read();
         let now = Utc::now();
-        let session_plan = build_adaptive_session(&manifest, &snapshot, &adaptive, now, 40);
-        let intensive_plan = build_intensive_drill(&manifest, &snapshot, &adaptive, now, 30);
+        let session_plan =
+            build_adaptive_session(&manifest, &snapshot, &adaptive, plan.as_ref(), now, 40);
+        let intensive_plan =
+            build_intensive_drill(&manifest, &snapshot, &adaptive, plan.as_ref(), now, 30);
         let gauntlet_plan = build_weak_spot_gauntlet(&manifest, &snapshot, &adaptive, 24);
         let level_rows = summarize_all_levels(&manifest, &snapshot, now);
         let wotd_pool = build_word_of_day_pool(&manifest, &snapshot, now, 240);

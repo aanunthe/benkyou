@@ -532,7 +532,7 @@ fn adaptive_timing_engine_and_no_skip_gating() {
         ReviewRating::Easy
     );
     assert!(!snap.is_stage_unlocked(&manifest, CurriculumStage::N5Katakana));
-    let fast_sess = build_adaptive_session(&manifest, &snap, &fast, now, 40);
+    let fast_sess = build_adaptive_session(&manifest, &snap, &fast, None, now, 40);
     assert!(!fast_sess.cards.is_empty());
     assert!(fast_sess
         .cards
@@ -559,7 +559,7 @@ fn adaptive_timing_engine_and_no_skip_gating() {
     assert_eq!(slow.reinforcement_budget(CurriculumStage::N5Hiragana), 8);
 
     // Intensive drill is never empty even for a brand-new learner.
-    let drill = build_intensive_drill(&manifest, &snap, &slow, now, 12);
+    let drill = build_intensive_drill(&manifest, &snap, &slow, None, now, 12);
     assert_eq!(drill.cards.len(), 12);
     assert!(drill
         .cards
@@ -999,7 +999,7 @@ fn conjugation_engine_and_confusable_matrix() {
     let mut profile = AdaptiveProfile::default();
     profile.queue_confusable_twins(&manifest, &snap, ne_entry.id);
     assert!(profile.confusable_queue.contains(&re_entry.id));
-    let sess = build_adaptive_session(&manifest, &snap, &profile, now, 20);
+    let sess = build_adaptive_session(&manifest, &snap, &profile, None, now, 20);
     assert!(sess.cards.iter().any(|c| {
         c.item_id == re_entry.id && c.angle == kanji_core::RecallAngle::ReadingToCharacter
     }));
@@ -1048,7 +1048,7 @@ fn adaptive_interleaving_weakness_and_carryover() {
     assert!(snap.is_stage_unlocked(&manifest, CurriculumStage::N5Kanji));
 
     let neutral = AdaptiveProfile::default();
-    let sess = build_adaptive_session(&manifest, &snap, &neutral, now, 30);
+    let sess = build_adaptive_session(&manifest, &snap, &neutral, None, now, 30);
     let learn_kinds: std::collections::HashSet<ItemKind> = sess
         .cards
         .iter()
@@ -1097,7 +1097,7 @@ fn adaptive_interleaving_weakness_and_carryover() {
     retain_entry(&mut snap, vocab_entry, 5.0, 5);
     retain_entry(&mut snap, grammar_entry, 5.0, 5);
 
-    let boosted_sess = build_adaptive_session(&manifest, &snap, &profile, now, 20);
+    let boosted_sess = build_adaptive_session(&manifest, &snap, &profile, None, now, 20);
     let first_n5k_review = boosted_sess
         .cards
         .iter()
@@ -2171,9 +2171,9 @@ fn hot_path_latency_regression_guard() {
         let levels = summarize_all_levels(&manifest, &snap, now);
         assert_eq!(levels.len(), 5);
         assert!(levels[0].is_unlocked);
-        let adaptive = build_adaptive_session(&manifest, &snap, &profile, now, 30);
+        let adaptive = build_adaptive_session(&manifest, &snap, &profile, None, now, 30);
         assert!(!adaptive.cards.is_empty());
-        let intensive = build_intensive_drill(&manifest, &snap, &profile, now, 25);
+        let intensive = build_intensive_drill(&manifest, &snap, &profile, None, now, 25);
         assert!(!intensive.cards.is_empty());
         let gauntlet = build_weak_spot_gauntlet(&manifest, &snap, &profile, 20);
         assert!(!gauntlet.cards.is_empty());
@@ -2235,14 +2235,14 @@ fn year_long_fsrs_adaptive_simulation_and_convergence() {
             assert!(!snap.is_stage_unlocked(&manifest, st));
             assert!(!day0_unlocked[st.order()]);
         }
-        let day0 = build_adaptive_session(&manifest, &snap, &profile, start, max_cards);
+        let day0 = build_adaptive_session(&manifest, &snap, &profile, None, start, max_cards);
         assert!(!day0.cards.is_empty());
         assert!(day0.cards.iter().all(|c| c.stage == CurriculumStage::N5Hiragana));
 
         for day in 0..365i64 {
             let now = start + Duration::days(day);
             let (_, cur_unlocked) = snap.all_stage_readiness_and_unlocks(&manifest);
-            let session = build_adaptive_session(&manifest, &snap, &profile, now, max_cards);
+            let session = build_adaptive_session(&manifest, &snap, &profile, None, now, max_cards);
             for card_plan in &session.cards {
                 assert!(
                     cur_unlocked[card_plan.stage.order()],
@@ -3302,4 +3302,95 @@ fn update_checker_semver_parsing_and_preferences_roundtrip() {
     legacy_val.as_object_mut().unwrap().remove("preferences");
     let legacy_snap = BackupSnapshot::import_json(&legacy_val.to_string()).unwrap();
     assert_eq!(legacy_snap.preferences, AppPreferences::default());
+}
+
+#[test]
+fn exam_goal_changes_pace_by_date_level_and_novice_throttle() {
+    use chrono::Duration;
+    use kanji_core::{
+        build_adaptive_session, build_intensive_drill, AdaptiveProfile, CardKey, CardProgress,
+        CertificationPlan, CurriculumStage, FluencyTier, JlptLevel, ProgressSnapshot, SkillTrack,
+    };
+
+    let manifest_bytes = fs::read(data_dir().join("manifest.bin.gz")).expect("manifest exists");
+    let manifest = decode_manifest(&manifest_bytes).expect("manifest decodes");
+    let now = Utc::now();
+    let today = now.date_naive();
+    let empty = ProgressSnapshot::default();
+    let steady = AdaptiveProfile::default();
+
+    let n1_185 = CertificationPlan::new(JlptLevel::N1, today + Duration::days(185), now);
+    let n1_339 = CertificationPlan::new(JlptLevel::N1, today + Duration::days(339), now);
+    let n5_185 = CertificationPlan::new(JlptLevel::N5, today + Duration::days(185), now);
+    let n1_14 = CertificationPlan::new(JlptLevel::N1, today + Duration::days(14), now);
+    let n1_past = CertificationPlan::new(JlptLevel::N1, today - Duration::days(1), now);
+
+    // Day 0 N1 goal still strictly enforces N5Hiragana-only unlock gate.
+    let s_n1_185 = build_adaptive_session(&manifest, &empty, &steady, Some(&n1_185), now, 40);
+    let s_n1_339 = build_adaptive_session(&manifest, &empty, &steady, Some(&n1_339), now, 40);
+    let s_n5_185 = build_adaptive_session(&manifest, &empty, &steady, Some(&n5_185), now, 40);
+    assert!(s_n1_185.cards.iter().all(|c| c.stage == CurriculumStage::N5Hiragana));
+    assert!(s_n1_185.quota.new_items_target > s_n1_339.quota.new_items_target);
+    assert!(s_n1_339.quota.new_items_target > s_n5_185.quota.new_items_target);
+
+    // Print concrete targets so verification output records real July/Dec 2027 figures.
+    println!(
+        "PACE_TARGETS: N1+185d={} N1+339d={} N5+185d={}",
+        s_n1_185.quota.new_items_target,
+        s_n1_339.quota.new_items_target,
+        s_n5_185.quota.new_items_target
+    );
+
+    // Loaded due queue confirms total session & intensive drill sizes scale up with goal urgency.
+    let mut loaded = ProgressSnapshot::default();
+    let due_past = now - Duration::days(3);
+    for e in manifest.entries_in_stage(CurriculumStage::N5Hiragana) {
+        let mut cp = CardProgress::newly_learned(CardKey::new(e.id, SkillTrack::ContextReading), due_past);
+        cp.due_at = due_past;
+        loaded.cards.insert(cp.key, cp);
+        if e.has_writing_track() {
+            let mut wp = CardProgress::newly_learned(CardKey::new(e.id, SkillTrack::Writing), due_past);
+            wp.due_at = due_past;
+            loaded.cards.insert(wp.key, wp);
+        }
+    }
+    let l_n1_185 = build_adaptive_session(&manifest, &loaded, &steady, Some(&n1_185), now, 40);
+    let l_n1_339 = build_adaptive_session(&manifest, &loaded, &steady, Some(&n1_339), now, 40);
+    let l_n5_185 = build_adaptive_session(&manifest, &loaded, &steady, Some(&n5_185), now, 40);
+    assert!(l_n1_185.cards.len() > l_n1_339.cards.len());
+    assert!(l_n1_339.cards.len() > l_n5_185.cards.len());
+
+    let i_n1_185 = build_intensive_drill(&manifest, &loaded, &steady, Some(&n1_185), now, 30);
+    let i_n5_185 = build_intensive_drill(&manifest, &loaded, &steady, Some(&n5_185), now, 30);
+    assert!(i_n1_185.cards.len() > i_n5_185.cards.len());
+
+    // Tight 14-day N1 deadline stays capped at (50 new, 140 cards) for Steady.
+    let s_n1_14 = build_adaptive_session(&manifest, &loaded, &steady, Some(&n1_14), now, 40);
+    assert!(s_n1_14.quota.new_items_target <= 50);
+    assert!(s_n1_14.cards.len() <= 140);
+    assert_eq!(s_n1_14.quota.new_items_target, 50);
+
+    // Novice profile under tight 14-day N1 deadline throttles to (12 new, 56 cards), above base 4.
+    let mut novice = AdaptiveProfile::default();
+    for _ in 0..4 {
+        novice.record_attempt(
+            CurriculumStage::N5Hiragana,
+            SkillTrack::ContextReading,
+            12_000,
+            1,
+            2,
+            ReviewRating::Again,
+        );
+    }
+    assert_eq!(novice.stage_fluency(CurriculumStage::N5Hiragana), FluencyTier::Novice);
+    let s_novice = build_adaptive_session(&manifest, &loaded, &novice, Some(&n1_14), now, 40);
+    assert!(s_novice.quota.new_items_target > 4);
+    assert!(s_novice.quota.new_items_target <= 12);
+    assert!(s_novice.cards.len() <= 56);
+
+    // Passed exam date falls back cleanly to base adaptive pace.
+    let s_past = build_adaptive_session(&manifest, &empty, &steady, Some(&n1_past), now, 40);
+    let s_none = build_adaptive_session(&manifest, &empty, &steady, None, now, 40);
+    assert_eq!(s_past.quota.new_items_target, s_none.quota.new_items_target);
+    assert_eq!(s_past.cards.len(), s_none.cards.len());
 }

@@ -1,10 +1,11 @@
 use crate::confusables::confusable_peers;
 use crate::model::{CurriculumManifest, CurriculumStage, ItemId, ItemKind, ManifestEntry, SkillTrack};
+use crate::planner::CertificationPlan;
 use crate::session::{
     supports_meaning_to_reading, DailySessionPlan, RecallAngle, SessionCard, SessionCardKind,
     TodayQuota,
 };
-use crate::srs::{CardKey, CardProgress, ProgressSnapshot, ReviewRating};
+use crate::srs::{CardKey, CardProgress, ProgressSnapshot, ReviewRating, GATE_THRESHOLD};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -692,6 +693,94 @@ fn push_review_card(
     true
 }
 
+const PLAN_MAX_NEW_ITEMS: usize = 50;
+const PLAN_MAX_SESSION_CARDS: usize = 140;
+const PLAN_NOVICE_MAX_NEW_ITEMS: usize = 12;
+const PLAN_NOVICE_MAX_SESSION_CARDS: usize = 56;
+const PLAN_MAX_REINFORCE: usize = 14;
+
+/// Computes `(new_target, reinforce_target, plan_session_cap)` silently from the
+/// user's optional exam goal (`target_level`, `target_date`) while respecting accuracy throttling.
+fn compute_plan_budgets(
+    manifest: &CurriculumManifest,
+    snapshot: &ProgressSnapshot,
+    profile: &AdaptiveProfile,
+    active_stage: CurriculumStage,
+    plan: Option<&CertificationPlan>,
+    now: DateTime<Utc>,
+) -> (usize, usize, usize) {
+    let base_new = profile.new_items_budget(active_stage);
+    let base_reinforce = profile.reinforcement_budget(active_stage);
+    let Some(plan) = plan else {
+        return (base_new, base_reinforce, 0);
+    };
+    let days_left = (plan.target_date - now.date_naive()).num_days();
+    if days_left <= 0 {
+        return (base_new, base_reinforce, 0);
+    }
+
+    let mut total = [0usize; 7];
+    let mut learned = [0usize; 7];
+    let mut readiness_sum = [0.0f32; 7];
+    for e in &manifest.entries {
+        if e.stage.level() <= plan.target_level {
+            let idx = e.stage.order();
+            total[idx] += 1;
+            if snapshot.is_item_learned(e) {
+                learned[idx] += 1;
+            }
+            readiness_sum[idx] += snapshot.entry_readiness(e);
+        }
+    }
+
+    let mut remaining_new = 0usize;
+    let mut remaining_to_gate = 0usize;
+    for stage in CurriculumStage::ALL {
+        if stage.level() <= plan.target_level {
+            let idx = stage.order();
+            if total[idx] > 0 {
+                let gate_items = ((total[idx] as f32) * GATE_THRESHOLD).ceil() as usize;
+                remaining_new += gate_items.saturating_sub(learned[idx]);
+                remaining_to_gate += gate_items.saturating_sub(readiness_sum[idx].floor() as usize);
+            }
+        }
+    }
+
+    if remaining_new == 0 && remaining_to_gate == 0 {
+        return (base_new, base_reinforce, 0);
+    }
+
+    let days = days_left as usize;
+    let learn_days = if days > 28 { days - 14 } else { days.max(1) };
+    let raw_new = remaining_new.div_ceil(learn_days);
+    let raw_work = remaining_to_gate.div_ceil(days.max(1));
+
+    let is_novice = profile.stage_fluency(active_stage) == FluencyTier::Novice;
+    let (new_cap, card_cap) = if is_novice {
+        (PLAN_NOVICE_MAX_NEW_ITEMS, PLAN_NOVICE_MAX_SESSION_CARDS)
+    } else {
+        (PLAN_MAX_NEW_ITEMS, PLAN_MAX_SESSION_CARDS)
+    };
+    let desired_new = if is_novice { raw_new.div_ceil(2) } else { raw_new };
+    let new_target = base_new.max(desired_new).min(new_cap);
+
+    let desired_reinforce = if raw_work > base_new {
+        (raw_work / 3).min(PLAN_MAX_REINFORCE)
+    } else {
+        base_reinforce
+    };
+    let reinforce_target = base_reinforce.max(desired_reinforce).min(PLAN_MAX_REINFORCE);
+
+    let pressure = new_target.max(raw_work.min(new_cap));
+    let plan_session_cap = if pressure > base_new {
+        (pressure * 4).clamp(40, card_cap)
+    } else {
+        0
+    };
+
+    (new_target, reinforce_target, plan_session_cap)
+}
+
 /// Builds the silent background session queue:
 /// 1) Due FSRS reviews across unlocked stages (lapses, section weakness, oldest due first).
 /// 2) Extra reinforcement drills drawn from weak sections & lowest-stability learned items
@@ -702,16 +791,17 @@ pub fn build_adaptive_session(
     manifest: &CurriculumManifest,
     snapshot: &ProgressSnapshot,
     profile: &AdaptiveProfile,
+    plan: Option<&CertificationPlan>,
     now: DateTime<Utc>,
     max_cards: usize,
 ) -> DailySessionPlan {
-    let limit = max_cards.max(8);
     let (readiness, unlocked) = snapshot.all_stage_readiness_and_unlocks(manifest);
     let active_stage = active_stage_from_state(&readiness, &unlocked);
+    let (new_target, reinforce_target, plan_session_cap) =
+        compute_plan_budgets(manifest, snapshot, profile, active_stage, plan, now);
+    let limit = max_cards.max(plan_session_cap).max(8);
     let entry_map: HashMap<ItemId, &ManifestEntry> =
         manifest.entries.iter().map(|e| (e.id, e)).collect();
-    let new_target = profile.new_items_budget(active_stage);
-    let reinforce_target = profile.reinforcement_budget(active_stage);
 
     let (due_keys, confusable_candidates, regular_candidates) =
         collect_unlocked_cards(manifest, snapshot, profile, &unlocked, now, false);
@@ -788,12 +878,15 @@ pub fn build_intensive_drill(
     manifest: &CurriculumManifest,
     snapshot: &ProgressSnapshot,
     profile: &AdaptiveProfile,
+    plan: Option<&CertificationPlan>,
     now: DateTime<Utc>,
     max_cards: usize,
 ) -> DailySessionPlan {
-    let limit = max_cards.max(6);
     let (readiness, unlocked) = snapshot.all_stage_readiness_and_unlocks(manifest);
     let active_stage = active_stage_from_state(&readiness, &unlocked);
+    let (new_target, _, plan_session_cap) =
+        compute_plan_budgets(manifest, snapshot, profile, active_stage, plan, now);
+    let limit = max_cards.max((plan_session_cap / 2).min(70)).max(6);
     let entry_map: HashMap<ItemId, &ManifestEntry> =
         manifest.entries.iter().map(|e| (e.id, e)).collect();
 
@@ -852,7 +945,7 @@ pub fn build_intensive_drill(
         quota: TodayQuota {
             total_due_reviews,
             queued_reviews,
-            new_items_target: profile.new_items_budget(active_stage),
+            new_items_target: new_target,
             queued_new_items,
         },
         cards,

@@ -3,7 +3,8 @@ use crate::state::AppState;
 use chrono::{NaiveDate, Utc};
 use dioxus::prelude::*;
 use kanji_core::{
-    parse_github_release_status, upcoming_jlpt_dates, ALL_WEEKDAYS_MASK, MAX_REMINDER_SLOTS,
+    parse_github_release_status, upcoming_jlpt_dates, JlptLevel, ALL_WEEKDAYS_MASK,
+    MAX_REMINDER_SLOTS,
 };
 
 const DAY_LABELS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
@@ -29,6 +30,13 @@ pub fn SettingsView(mut state: AppState) -> Element {
     let mut exam_notice = use_signal(|| Option::<(String, bool)>::None);
     let mut update_notice = use_signal(|| Option::<(String, bool)>::None);
 
+    let initial_target_level = state
+        .plan
+        .read()
+        .as_ref()
+        .map(|p| p.target_level)
+        .unwrap_or(JlptLevel::N5);
+    let mut selected_target_level = use_signal(move || initial_target_level);
     let initial_date_str = state
         .plan
         .read()
@@ -44,7 +52,7 @@ pub fn SettingsView(mut state: AppState) -> Element {
     let update_busy = *state.update_check_busy.read();
     let avail_update = state.available_update.read().clone();
     let today = Utc::now().date_naive();
-    let quick_dates = upcoming_jlpt_dates(today, 2);
+    let quick_dates = upcoming_jlpt_dates(today, 4);
     let native_notify = platform::supports_native_notifications();
 
     rsx! {
@@ -193,26 +201,58 @@ pub fn SettingsView(mut state: AppState) -> Element {
                 }
             }
 
-            // Target JLPT exam date (freely updatable anytime; no visible plan clutter)
+            // Target JLPT exam goal (freely updatable anytime; paces sessions silently)
             section { class: "section stack-sm",
-                h2 { class: "section-heading", "JLPT exam date" }
+                h2 { class: "section-heading", "JLPT exam goal" }
                 p { class: "caption muted", style: "margin: 0;",
-                    "Optional target date. Update or clear it anytime — cheering reminders use it for a friendly countdown."
+                    "Optional target level and exam date. You always start from N5 with 80% gates — Benkyou adjusts your daily pace silently in the background."
                 }
                 if let Some(plan) = current_plan.as_ref() {
                     {
                         let days_left = (plan.target_date - today).num_days();
+                        let date_fmt = plan.target_date.format("%Y-%m-%d");
                         let status = if days_left > 1 {
-                            format!("Target: {} ({days_left} days left)", plan.target_date.format("%Y-%m-%d"))
+                            format!("Target: {} · {date_fmt} ({days_left} days left)", plan.target_level)
                         } else if days_left == 1 {
-                            format!("Target: {} (tomorrow!)", plan.target_date.format("%Y-%m-%d"))
+                            format!("Target: {} · {date_fmt} (tomorrow!)", plan.target_level)
                         } else if days_left == 0 {
-                            format!("Target: {} (today — 頑張って!)", plan.target_date.format("%Y-%m-%d"))
+                            format!("Target: {} · {date_fmt} (today — 頑張って!)", plan.target_level)
                         } else {
-                            format!("Target: {} (passed — update anytime)", plan.target_date.format("%Y-%m-%d"))
+                            format!("Target: {} · {date_fmt} (passed — update anytime)", plan.target_level)
                         };
                         rsx! {
                             div { class: "caption tabular", style: "color: var(--ink);", "{status}" }
+                        }
+                    }
+                }
+                div { class: "chip-row",
+                    for lvl in JlptLevel::ALL {
+                        {
+                            let is_active = *selected_target_level.read() == lvl;
+                            rsx! {
+                                button {
+                                    key: "{lvl.code()}",
+                                    r#type: "button",
+                                    class: if is_active { "filter-chip active" } else { "filter-chip" },
+                                    "aria-pressed": if is_active { "true" } else { "false" },
+                                    onclick: move |_| {
+                                        selected_target_level.set(lvl);
+                                        let saved_date = state.plan.read().as_ref().map(|p| p.target_date);
+                                        let typed_date = NaiveDate::parse_from_str(
+                                            date_input.read().trim(),
+                                            "%Y-%m-%d",
+                                        )
+                                        .ok();
+                                        if let Some(d) = saved_date.or(typed_date) {
+                                            match state.update_exam_goal(Some((lvl, d))) {
+                                                Ok(()) => exam_notice.set(Some((format!("{lvl} goal saved."), false))),
+                                                Err(err) => exam_notice.set(Some((err, true))),
+                                            }
+                                        }
+                                    },
+                                    "{lvl}"
+                                }
+                            }
                         }
                     }
                 }
@@ -229,25 +269,26 @@ pub fn SettingsView(mut state: AppState) -> Element {
                         class: "btn btn-primary",
                         onclick: move |_| {
                             let raw = date_input.read().trim().to_string();
+                            let lvl = *selected_target_level.read();
                             match NaiveDate::parse_from_str(&raw, "%Y-%m-%d") {
-                                Ok(d) => match state.update_exam_date(Some(d)) {
-                                    Ok(()) => exam_notice.set(Some(("Exam date saved.".into(), false))),
+                                Ok(d) => match state.update_exam_goal(Some((lvl, d))) {
+                                    Ok(()) => exam_notice.set(Some((format!("{lvl} goal saved."), false))),
                                     Err(err) => exam_notice.set(Some((err, true))),
                                 },
                                 Err(_) => exam_notice.set(Some(("Pick a valid date (YYYY-MM-DD).".into(), true))),
                             }
                         },
-                        "Save date"
+                        "Save"
                     }
                     if current_plan.is_some() {
                         button {
                             r#type: "button",
                             class: "btn",
                             onclick: move |_| {
-                                match state.update_exam_date(None) {
+                                match state.update_exam_goal(None) {
                                     Ok(()) => {
                                         date_input.set(String::new());
-                                        exam_notice.set(Some(("Exam date cleared.".into(), false)));
+                                        exam_notice.set(Some(("Exam goal cleared.".into(), false)));
                                     }
                                     Err(err) => exam_notice.set(Some((err, true))),
                                 }
@@ -268,8 +309,9 @@ pub fn SettingsView(mut state: AppState) -> Element {
                                     class: "filter-chip",
                                     onclick: move |_| {
                                         date_input.set(qd_str.clone());
-                                        match state.update_exam_date(Some(qd)) {
-                                            Ok(()) => exam_notice.set(Some((format!("Exam date set to {qd_str}."), false))),
+                                        let lvl = *selected_target_level.read();
+                                        match state.update_exam_goal(Some((lvl, qd))) {
+                                            Ok(()) => exam_notice.set(Some((format!("{lvl} goal set to {qd_str}."), false))),
                                             Err(err) => exam_notice.set(Some((err, true))),
                                         }
                                     },
@@ -390,12 +432,18 @@ pub fn SettingsView(mut state: AppState) -> Element {
                             let raw = backup_json_text.read().clone();
                             match state.import_backup_json(&raw) {
                                 Ok(()) => {
-                                    let restored_date = state
+                                    let (restored_level, restored_date) = state
                                         .plan
                                         .read()
                                         .as_ref()
-                                        .map(|p| p.target_date.format("%Y-%m-%d").to_string())
-                                        .unwrap_or_default();
+                                        .map(|p| {
+                                            (
+                                                p.target_level,
+                                                p.target_date.format("%Y-%m-%d").to_string(),
+                                            )
+                                        })
+                                        .unwrap_or((JlptLevel::N5, String::new()));
+                                    selected_target_level.set(restored_level);
                                     date_input.set(restored_date);
                                     backup_notice.set(Some(("Backup restored.".into(), false)));
                                 }

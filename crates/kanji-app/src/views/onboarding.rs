@@ -1,7 +1,10 @@
 use crate::platform;
 use crate::state::{AppRoute, AppState, OnboardingStep};
+use chrono::{NaiveDate, Utc};
 use dioxus::prelude::*;
-use kanji_core::{ALL_WEEKDAYS_MASK, MAX_REMINDER_SLOTS, ReminderSettings};
+use kanji_core::{
+    upcoming_jlpt_dates, JlptLevel, ALL_WEEKDAYS_MASK, MAX_REMINDER_SLOTS, ReminderSettings,
+};
 
 const DAY_LABELS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
 
@@ -19,8 +22,34 @@ fn parse_hhmm(raw: &str) -> Option<(u8, u8)> {
 #[component]
 pub fn OnboardingView(mut state: AppState, step: OnboardingStep) -> Element {
     let mut draft_reminders = use_signal(ReminderSettings::default);
+    let mut draft_target_level = use_signal(|| JlptLevel::N5);
+    let mut draft_exam_date = use_signal(String::new);
     let mut notice = use_signal(|| Option::<(String, bool)>::None);
     let native_notify = platform::supports_native_notifications();
+    let quick_dates = upcoming_jlpt_dates(Utc::now().date_naive(), 4);
+
+    let mut finish_onboarding = move |enable_reminders: bool| {
+        let raw_date = draft_exam_date.read().trim().to_string();
+        let exam_goal = if raw_date.is_empty() {
+            None
+        } else {
+            match NaiveDate::parse_from_str(&raw_date, "%Y-%m-%d") {
+                Ok(d) => Some((*draft_target_level.read(), d)),
+                Err(_) => {
+                    notice.set(Some((
+                        "Pick a valid exam date (YYYY-MM-DD) or clear it.".into(),
+                        true,
+                    )));
+                    return;
+                }
+            }
+        };
+        let mut settings = draft_reminders.read().clone();
+        settings.enabled = enable_reminders;
+        if let Err(err) = state.complete_onboarding(settings, exam_goal) {
+            notice.set(Some((err, true)));
+        }
+    };
 
     match step {
         OnboardingStep::Privacy => rsx! {
@@ -172,7 +201,65 @@ pub fn OnboardingView(mut state: AppState, step: OnboardingStep) -> Element {
                                 };
                                 next.add_slot(default_hour, 30, ALL_WEEKDAYS_MASK);
                             },
-                            "+ Add reminder"
+                        "+ Add reminder"
+                    }
+                    }
+
+                    section { class: "stack-sm",
+                        h2 { class: "section-heading", "Target JLPT exam (optional)" }
+                        p { class: "caption muted", style: "margin: 0;",
+                            "Pick a target level and exam date if you have one — you still start at N5, and Benkyou paces your sessions silently."
+                        }
+                        div { class: "chip-row",
+                            for lvl in JlptLevel::ALL {
+                                {
+                                    let is_active = *draft_target_level.read() == lvl;
+                                    rsx! {
+                                        button {
+                                            key: "onb-{lvl.code()}",
+                                            r#type: "button",
+                                            class: if is_active { "filter-chip active" } else { "filter-chip" },
+                                            "aria-pressed": if is_active { "true" } else { "false" },
+                                            onclick: move |_| draft_target_level.set(lvl),
+                                            "{lvl}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        div { class: "date-row",
+                            input {
+                                r#type: "date",
+                                class: "date-input tabular",
+                                value: "{draft_exam_date}",
+                                "aria-label": "Target JLPT exam date",
+                                oninput: move |e| draft_exam_date.set(e.value()),
+                            }
+                            if !draft_exam_date.read().is_empty() {
+                                button {
+                                    r#type: "button",
+                                    class: "btn",
+                                    onclick: move |_| draft_exam_date.set(String::new()),
+                                    "Clear"
+                                }
+                            }
+                        }
+                        div { class: "chip-row",
+                            for qd in quick_dates {
+                                {
+                                    let qd_str = qd.format("%Y-%m-%d").to_string();
+                                    let qd_label = qd.format("%b %d, %Y").to_string();
+                                    rsx! {
+                                        button {
+                                            key: "onb-{qd_str}",
+                                            r#type: "button",
+                                            class: "filter-chip",
+                                            onclick: move |_| draft_exam_date.set(qd_str.clone()),
+                                            "{qd_label}"
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -188,38 +275,20 @@ pub fn OnboardingView(mut state: AppState, step: OnboardingStep) -> Element {
                             button {
                                 r#type: "button",
                                 class: "btn btn-primary btn-block",
-                                onclick: move |_| {
-                                    let mut settings = draft_reminders.read().clone();
-                                    settings.enabled = true;
-                                    if let Err(err) = state.complete_onboarding(settings) {
-                                        notice.set(Some((err, true)));
-                                    }
-                                },
+                                onclick: move |_| finish_onboarding(true),
                                 "Enable reminders & start"
                             }
                             button {
                                 r#type: "button",
                                 class: "btn btn-block",
-                                onclick: move |_| {
-                                    let mut settings = draft_reminders.read().clone();
-                                    settings.enabled = false;
-                                    if let Err(err) = state.complete_onboarding(settings) {
-                                        notice.set(Some((err, true)));
-                                    }
-                                },
+                                onclick: move |_| finish_onboarding(false),
                                 "Not now"
                             }
                         } else {
                             button {
                                 r#type: "button",
                                 class: "btn btn-primary btn-block",
-                                onclick: move |_| {
-                                    let mut settings = draft_reminders.read().clone();
-                                    settings.enabled = false;
-                                    if let Err(err) = state.complete_onboarding(settings) {
-                                        notice.set(Some((err, true)));
-                                    }
-                                },
+                                onclick: move |_| finish_onboarding(false),
                                 "Start studying"
                             }
                         }

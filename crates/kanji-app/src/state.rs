@@ -554,24 +554,18 @@ impl AppState {
         Ok(())
     }
 
-    pub fn update_exam_date(&mut self, date: Option<NaiveDate>) -> Result<(), String> {
+    pub fn update_exam_goal(&mut self, goal: Option<(JlptLevel, NaiveDate)>) -> Result<(), String> {
         let store_rc = self.store.read().clone();
-        match date {
-            Some(target_date) => {
+        match goal {
+            Some((target_level, target_date)) => {
                 let now = Utc::now();
-                let active_level = self
-                    .manifest
-                    .read()
-                    .as_ref()
-                    .map(|m| active_unlocked_level(m, &self.snapshot.read(), now))
-                    .unwrap_or(JlptLevel::N5);
                 let mut next_plan = self
                     .plan
                     .read()
                     .clone()
-                    .unwrap_or_else(|| CertificationPlan::new(active_level, target_date, now));
+                    .unwrap_or_else(|| CertificationPlan::new(target_level, target_date, now));
                 next_plan.target_date = target_date;
-                next_plan.target_level = active_level;
+                next_plan.target_level = target_level;
                 store_rc
                     .borrow_mut()
                     .save_plan(&next_plan)
@@ -618,14 +612,28 @@ impl AppState {
         self.save_preferences(next)
     }
 
-    pub fn complete_onboarding(&mut self, reminders: ReminderSettings) -> Result<(), String> {
+    pub fn complete_onboarding(
+        &mut self,
+        reminders: ReminderSettings,
+        exam_goal: Option<(JlptLevel, NaiveDate)>,
+    ) -> Result<(), String> {
         reminders.validate()?;
         let mut next_prefs = self.preferences.read().clone();
         next_prefs.onboarding_completed = true;
 
         self.save_reminders(reminders)?;
+        if let Some((target_level, target_date)) = exam_goal {
+            let plan = CertificationPlan::new(target_level, target_date, Utc::now());
+            let store_rc = self.store.read().clone();
+            store_rc
+                .borrow_mut()
+                .save_plan(&plan)
+                .map_err(|e| e.to_string())?;
+            self.plan.set(Some(plan));
+        }
         self.save_preferences(next_prefs)?;
         self.sync_widget_pool();
+        self.sync_native_reminders();
         self.reset_to(AppRoute::Dashboard);
         Ok(())
     }
@@ -638,13 +646,14 @@ impl AppState {
             .as_ref()
             .map(|m| active_unlocked_level(m, &self.snapshot.read(), now))
             .unwrap_or(JlptLevel::N5);
-        let exam_days_left = self
+        let (reminder_level, exam_days_left) = self
             .plan
             .read()
             .as_ref()
-            .map(|p| (p.target_date - now.date_naive()).num_days());
+            .map(|p| (p.target_level, Some((p.target_date - now.date_naive()).num_days())))
+            .unwrap_or((active_level, None));
         let payload =
-            build_native_reminder_payload(&self.reminders.read(), active_level, exam_days_left);
+            build_native_reminder_payload(&self.reminders.read(), reminder_level, exam_days_left);
         platform::sync_native_reminders(&payload);
     }
 
