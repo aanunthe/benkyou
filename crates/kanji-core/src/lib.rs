@@ -24,6 +24,7 @@ pub mod session;
 pub mod srs;
 pub mod storage;
 pub mod stroke;
+pub mod update;
 pub mod word_widget;
 
 pub use adaptive::{
@@ -92,8 +93,9 @@ pub use romaji::{
 };
 pub use sentence_order::{build_sentence_order_puzzle, SentenceOrderPuzzle};
 pub use session::{
-    build_peer_distractors, build_today_session, DailySessionPlan, RecallAngle, SessionCard,
-    SessionCardKind, TodayQuota,
+    build_peer_distractors, build_today_session, match_prompt_cues, meaning_to_reading_cue,
+    sanitize_meaning_to_reading_cue, supports_meaning_to_reading, writing_prompt_cues,
+    DailySessionPlan, PromptCues, RecallAngle, SessionCard, SessionCardKind, TodayQuota,
 };
 pub use srs::{
     item_readiness, summarize_all_levels, summarize_level, summarize_stage, CardKey, CardProgress,
@@ -104,6 +106,11 @@ pub use storage::{InMemoryUserStore, StorageError, UserStore};
 pub use stroke::{
     evaluate_stroke, resample_stroke, resample_user_polyline, ResampledStroke, StrokeErrorKind,
     StrokeEvaluation, StrokeShapeClass,
+};
+pub use update::{
+    is_allowed_release_url, is_newer_version, parse_github_release_json,
+    parse_github_release_status, AppPreferences, ReleasePlatform, UpdateInfo,
+    GITHUB_LATEST_RELEASE_API, GITHUB_RELEASES_PAGE_URL,
 };
 pub use word_widget::{
     active_unlocked_level, build_word_of_day_pool, pick_word_for_time, rotation_slot_4h,

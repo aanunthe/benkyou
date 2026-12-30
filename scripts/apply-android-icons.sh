@@ -67,6 +67,7 @@ def has_permission(name: str) -> bool:
     )
 
 for perm in [
+    "android.permission.INTERNET",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.RECEIVE_BOOT_COMPLETED",
 ]:

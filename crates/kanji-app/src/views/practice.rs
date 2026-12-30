@@ -5,9 +5,10 @@ use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::srs::format_interval_days;
 use kanji_core::{
-    build_peer_distractors, build_sentence_order_puzzle, evaluate_stroke, reading_matches,
-    reading_matches_any, romaji_to_hiragana, CardKey, CardProgress, ItemId, ItemKind, RecallAngle,
-    ReviewRating, SessionCardKind, SkillTrack, SrsEngine, WritingScaffold,
+    build_peer_distractors, build_sentence_order_puzzle, evaluate_stroke, match_prompt_cues,
+    meaning_to_reading_cue, reading_matches, reading_matches_any, romaji_to_hiragana,
+    writing_prompt_cues, CardKey, CardProgress, ItemId, ItemKind, RecallAngle, ReviewRating,
+    SessionCardKind, SkillTrack, SrsEngine, WritingScaffold,
 };
 
 #[component]
@@ -36,7 +37,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                 if let Some(card) = s.cards.get(idx).copied() {
                     match card.kind {
                         SessionCardKind::Learn => {
-                            state.route.set(AppRoute::Learn {
+                            state.replace_route(AppRoute::Learn {
                                 item_id: card.item_id,
                                 in_session: true,
                             });
@@ -68,7 +69,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                     "data-kbd": "enter",
                     onclick: move |_| {
                         state.active_session.set(None);
-                        state.route.set(AppRoute::Dashboard);
+                        let _ = state.go_back();
                     },
                     "Done"
                 }
@@ -137,6 +138,8 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
         None
     };
 
+    let mtr_cue = meaning_to_reading_cue(&item);
+
     let mut advance = move |rating: ReviewRating, mistake_count: u32| {
         let elapsed_ms = (Utc::now() - *card_started_at.read())
             .num_milliseconds()
@@ -151,7 +154,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
             elapsed_ms,
         );
         if single_item.is_some() {
-            state.route.set(AppRoute::Dashboard);
+            let _ = state.go_back();
         } else {
             let next_idx = *state.session_index.read() + 1;
             let next_card = state
@@ -162,7 +165,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
             state.session_index.set(next_idx);
             if let Some(nc) = next_card {
                 if nc.kind == SessionCardKind::Learn {
-                    state.route.set(AppRoute::Learn {
+                    state.replace_route(AppRoute::Learn {
                         item_id: nc.item_id,
                         in_session: true,
                     });
@@ -180,7 +183,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                     "data-kbd": "esc",
                     onclick: move |_| {
                         state.active_session.set(None);
-                        state.route.set(AppRoute::Dashboard);
+                        let _ = state.go_back();
                     },
                     "Close"
                 }
@@ -204,21 +207,18 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                     let suggested = ReviewRating::from_writing_mistakes(miss_count);
                     let strokes_clone = item.strokes.clone();
                     let glyph_key = format!("prac-{}-{}", item.id.raw(), state.session_index.read());
-                    let kun_line = item.kunyomi.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
-                    let on_line = item.onyomi.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
-                    let readings_line = match (kun_line.is_empty(), on_line.is_empty()) {
-                        (false, false) => format!("{kun_line} / {on_line}"),
-                        (false, true) => kun_line,
-                        (true, false) => on_line,
-                        (true, true) => String::new(),
-                    };
+                    let cues = writing_prompt_cues(&item);
 
                     rsx! {
                         div { class: "focus-split",
                             div { class: "area-prompt prompt-center",
-                                h1 { class: "prompt-title", "{item.primary_meaning()}" }
-                                if !readings_line.is_empty() {
-                                    div { class: "jp muted", lang: "ja", "{readings_line}" }
+                                h1 { class: "prompt-title", "{cues.primary}" }
+                                if let Some(sub) = &cues.secondary {
+                                    div {
+                                        class: if item.kind == ItemKind::Kanji { "jp muted" } else { "caption muted" },
+                                        lang: if item.kind == ItemKind::Kanji { "ja" } else { "en" },
+                                        "{sub}"
+                                    }
                                 }
                                 span {
                                     class: if scaffold == WritingScaffold::BlankRecall {
@@ -673,9 +673,10 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                         }
                     }
                 }
-            } else if angle == RecallAngle::MeaningToReading {
+            } else if angle == RecallAngle::MeaningToReading && mtr_cue.is_some() {
                 // Reverse active recall: English meaning -> Japanese reading (romaji or kana)
                 {
+                    let prompt_cue = mtr_cue.clone().unwrap_or_default();
                     let expected_reading = item.primary_reading();
                     let valid_readings = item.all_valid_readings();
                     let valid_for_submit = if valid_readings.is_empty() {
@@ -698,7 +699,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                         div { class: "stack-md",
                             div { class: "prompt-center",
                                 span { class: "scaffold-pill strict", "English to Japanese" }
-                                h1 { class: "prompt-title", style: "margin-top: 8px;", "{item.primary_meaning()}" }
+                                h1 { class: "prompt-title", style: "margin-top: 8px;", "{prompt_cue}" }
                                 p { class: "caption quiet", style: "margin: 0;",
                                     "Type the Japanese reading in romaji or kana."
                                 }
@@ -791,9 +792,12 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                         }
                     }
                 }
-            } else if angle == RecallAngle::ReadingToCharacter {
-                // Discrimination drill: reading + English cue -> pick matching character/word among peers
+            } else if angle == RecallAngle::ReadingToCharacter
+                || (angle == RecallAngle::MeaningToReading && mtr_cue.is_none())
+            {
+                // Discrimination drill: non-spoiling reading/romaji cue -> pick matching character/word among peers
                 {
+                    let cues = match_prompt_cues(&item);
                     let is_rev = *revealed.read();
                     let chosen_opt = picked_choice.read().clone();
                     let expected_lit = item.literal.clone();
@@ -821,8 +825,15 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                         div { class: "stack-md",
                             div { class: "prompt-center",
                                 span { class: "scaffold-pill", "Choose the match" }
-                                h1 { class: "prompt-title jp", lang: "ja", style: "margin-top: 8px;", "{item.primary_reading()}" }
-                                p { class: "body-sm muted", style: "margin: 0;", "{item.primary_meaning()}" }
+                                h1 {
+                                    class: if cues.is_japanese_primary { "prompt-title jp" } else { "prompt-title" },
+                                    lang: if cues.is_japanese_primary { "ja" } else { "en" },
+                                    style: "margin-top: 8px;",
+                                    "{cues.primary}"
+                                }
+                                if let Some(sub) = &cues.secondary {
+                                    p { class: "body-sm muted", style: "margin: 0;", "{sub}" }
+                                }
                             }
 
                             if !is_rev {

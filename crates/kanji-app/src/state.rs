@@ -3,15 +3,27 @@ use chrono::{Duration, NaiveDate, Utc};
 use dioxus::prelude::*;
 use kanji_core::{
     active_unlocked_level, build_native_reminder_payload, build_word_of_day_pool,
-    AdaptiveProfile, BackupSnapshot, CardKey, CardProgress, CertificationPlan, CurriculumCache,
-    CurriculumManifest, CurriculumStage, DailySessionPlan, ItemId, JlptLevel, ProgressSnapshot,
-    ReminderSettings, ReviewRating, SkillTrack, StudyItem, SrsEngine, UserStore,
+    AdaptiveProfile, AppPreferences, BackupSnapshot, CardKey, CardProgress, CertificationPlan,
+    CurriculumCache, CurriculumManifest, CurriculumStage, DailySessionPlan, ItemId, JlptLevel,
+    ProgressSnapshot, ReminderSettings, ReviewRating, SkillTrack, SrsEngine, StudyItem, UpdateInfo,
+    UserStore,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
 
+const MAX_ROUTE_HISTORY: usize = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnboardingStep {
+    Privacy,
+    Reminders,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppRoute {
+    Onboarding {
+        step: OnboardingStep,
+    },
     Dashboard,
     Levels,
     Settings,
@@ -34,7 +46,8 @@ impl AppRoute {
     pub fn is_focus_mode(&self) -> bool {
         matches!(
             self,
-            AppRoute::Learn { .. }
+            AppRoute::Onboarding { .. }
+                | AppRoute::Learn { .. }
                 | AppRoute::Practice { .. }
                 | AppRoute::Conjugation
                 | AppRoute::Reading
@@ -53,21 +66,45 @@ pub struct AppState {
     pub adaptive: Signal<AdaptiveProfile>,
     pub plan: Signal<Option<CertificationPlan>>,
     pub reminders: Signal<ReminderSettings>,
+    pub preferences: Signal<AppPreferences>,
     pub route: Signal<AppRoute>,
+    pub route_history: Signal<Vec<AppRoute>>,
     pub selected_level: Signal<JlptLevel>,
     pub active_session: Signal<Option<DailySessionPlan>>,
     pub session_index: Signal<usize>,
     pub status_banner: Signal<Option<(String, bool)>>, // (message, is_error)
+    pub available_update: Signal<Option<UpdateInfo>>,
+    pub update_dismissed: Signal<bool>,
+    pub update_check_busy: Signal<bool>,
     pub store: Signal<Rc<RefCell<Box<dyn UserStore>>>>,
 }
 
 impl AppState {
     pub fn init() -> Self {
-        let store_box = platform::open_user_store();
+        let mut store_box = platform::open_user_store();
         let initial_snapshot = store_box.load_snapshot().unwrap_or_default();
         let initial_adaptive = store_box.load_adaptive_profile().unwrap_or_default();
         let initial_plan = store_box.load_plan().unwrap_or(None);
         let initial_reminders = store_box.load_reminders().unwrap_or_default();
+        let mut initial_prefs = store_box.load_preferences().unwrap_or_default();
+
+        // Silently skip first-boot onboarding for returning users upgrading from older builds.
+        if !initial_prefs.onboarding_completed
+            && (!initial_snapshot.cards.is_empty()
+                || initial_reminders.enabled
+                || initial_plan.is_some())
+        {
+            initial_prefs.onboarding_completed = true;
+            let _ = store_box.save_preferences(&initial_prefs);
+        }
+
+        let initial_route = if initial_prefs.onboarding_completed {
+            AppRoute::Dashboard
+        } else {
+            AppRoute::Onboarding {
+                step: OnboardingStep::Privacy,
+            }
+        };
 
         Self {
             manifest: use_signal(|| None),
@@ -78,12 +115,124 @@ impl AppState {
             adaptive: use_signal(|| initial_adaptive),
             plan: use_signal(|| initial_plan),
             reminders: use_signal(|| initial_reminders),
-            route: use_signal(|| AppRoute::Dashboard),
+            preferences: use_signal(|| initial_prefs),
+            route: use_signal(|| initial_route),
+            route_history: use_signal(Vec::new),
             selected_level: use_signal(|| JlptLevel::N5),
             active_session: use_signal(|| None),
             session_index: use_signal(|| 0),
             status_banner: use_signal(|| None),
+            available_update: use_signal(|| None),
+            update_dismissed: use_signal(|| false),
+            update_check_busy: use_signal(|| false),
             store: use_signal(|| Rc::new(RefCell::new(store_box))),
+        }
+    }
+
+    pub fn navigate_to(&mut self, next: AppRoute) {
+        let current = self.route.read().clone();
+        if current == next {
+            return;
+        }
+        {
+            let mut history = self.route_history.write();
+            if history.last() != Some(&current) {
+                if history.len() >= MAX_ROUTE_HISTORY {
+                    history.remove(0);
+                }
+                history.push(current);
+            }
+        }
+        self.route.set(next);
+    }
+
+    pub fn replace_route(&mut self, next: AppRoute) {
+        self.route.set(next);
+    }
+
+    pub fn reset_to(&mut self, root: AppRoute) {
+        self.route_history.write().clear();
+        self.active_session.set(None);
+        self.route.set(root);
+    }
+
+    pub fn navigate_tab(&mut self, tab: AppRoute) {
+        match tab {
+            AppRoute::Dashboard => self.reset_to(AppRoute::Dashboard),
+            AppRoute::Levels | AppRoute::Settings => {
+                let current = self.route.read().clone();
+                if current == tab {
+                    return;
+                }
+                {
+                    let mut history = self.route_history.write();
+                    history.retain(|r| r != &tab);
+                    if history.is_empty() {
+                        history.push(AppRoute::Dashboard);
+                    } else if current != AppRoute::Dashboard && history.last() != Some(&current) {
+                        if history.len() >= MAX_ROUTE_HISTORY {
+                            history.remove(0);
+                        }
+                        history.push(current);
+                    }
+                }
+                self.active_session.set(None);
+                self.route.set(tab);
+            }
+            other => self.navigate_to(other),
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn can_go_back(&self) -> bool {
+        let current = self.route.read().clone();
+        match current {
+            AppRoute::Onboarding {
+                step: OnboardingStep::Privacy,
+            } => false,
+            AppRoute::Onboarding {
+                step: OnboardingStep::Reminders,
+            } => true,
+            AppRoute::Dashboard => !self.route_history.read().is_empty(),
+            _ => true,
+        }
+    }
+
+    pub fn go_back(&mut self) -> bool {
+        let current = self.route.read().clone();
+        match current {
+            AppRoute::Onboarding {
+                step: OnboardingStep::Privacy,
+            } => return false,
+            AppRoute::Onboarding {
+                step: OnboardingStep::Reminders,
+            } => {
+                self.route_history.write().clear();
+                self.route.set(AppRoute::Onboarding {
+                    step: OnboardingStep::Privacy,
+                });
+                return true;
+            }
+            _ => {}
+        }
+
+        if current.is_focus_mode() {
+            self.active_session.set(None);
+        }
+
+        let popped = self.route_history.write().pop();
+        if let Some(prev) = popped {
+            if matches!(prev, AppRoute::Levels) {
+                let lvl = *self.selected_level.read();
+                self.ensure_pack_async(lvl);
+            }
+            self.route.set(prev);
+            true
+        } else if current != AppRoute::Dashboard {
+            self.route.set(AppRoute::Dashboard);
+            true
+        } else {
+            false
         }
     }
 
@@ -302,10 +451,19 @@ impl AppState {
 
     pub fn import_backup_json(&mut self, raw: &str) -> Result<(), String> {
         let snap = BackupSnapshot::import_json(raw).map_err(|e| e.to_string())?;
+        let mut prefs = snap.preferences.clone();
+        if !prefs.onboarding_completed
+            && (!snap.cards.is_empty() || snap.reminders.enabled || snap.plan.is_some())
+        {
+            prefs.onboarding_completed = true;
+        }
+        let mut normalized = snap.clone();
+        normalized.preferences = prefs.clone();
+
         self.store
             .read()
             .borrow_mut()
-            .import_backup(&snap)
+            .import_backup(&normalized)
             .map_err(|e| e.to_string())?;
 
         let new_snapshot = self
@@ -314,13 +472,14 @@ impl AppState {
             .borrow()
             .load_snapshot()
             .map_err(|e| e.to_string())?;
-        self.adaptive.set(snap.adaptive_profile);
-        self.plan.set(snap.plan);
-        self.reminders.set(snap.reminders);
+        self.adaptive.set(normalized.adaptive_profile);
+        self.plan.set(normalized.plan);
+        self.reminders.set(normalized.reminders);
+        self.preferences.set(prefs);
         self.snapshot.set(new_snapshot);
         self.sync_widget_pool();
         self.sync_native_reminders();
-        self.route.set(AppRoute::Dashboard);
+        self.reset_to(AppRoute::Dashboard);
         Ok(())
     }
 
@@ -372,6 +531,34 @@ impl AppState {
         Ok(())
     }
 
+    pub fn save_preferences(&mut self, prefs: AppPreferences) -> Result<(), String> {
+        let store_rc = self.store.read().clone();
+        store_rc
+            .borrow_mut()
+            .save_preferences(&prefs)
+            .map_err(|e| e.to_string())?;
+        self.preferences.set(prefs);
+        Ok(())
+    }
+
+    pub fn set_auto_check_updates(&mut self, enabled: bool) -> Result<(), String> {
+        let mut next = self.preferences.read().clone();
+        next.auto_check_updates = enabled;
+        self.save_preferences(next)
+    }
+
+    pub fn complete_onboarding(&mut self, reminders: ReminderSettings) -> Result<(), String> {
+        reminders.validate()?;
+        let mut next_prefs = self.preferences.read().clone();
+        next_prefs.onboarding_completed = true;
+
+        self.save_reminders(reminders)?;
+        self.save_preferences(next_prefs)?;
+        self.sync_widget_pool();
+        self.reset_to(AppRoute::Dashboard);
+        Ok(())
+    }
+
     pub fn sync_native_reminders(&self) {
         let now = Utc::now();
         let active_level = self
@@ -407,7 +594,7 @@ impl AppState {
             .as_ref()
             .and_then(|m| m.entry_by_id(item_id).cloned());
         let Some(entry) = entry_opt else {
-            self.route.set(AppRoute::Dashboard);
+            self.reset_to(AppRoute::Dashboard);
             return;
         };
         self.ensure_pack_async(entry.stage.level());
@@ -439,6 +626,6 @@ impl AppState {
                 }
             }
         };
-        self.route.set(target_route);
+        self.navigate_to(target_route);
     }
 }

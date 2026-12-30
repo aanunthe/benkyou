@@ -4,12 +4,13 @@ mod state;
 mod views;
 
 use dioxus::prelude::*;
-use kanji_core::{CurriculumCache, JlptLevel};
+use kanji_core::{parse_github_release_status, CurriculumCache, JlptLevel};
 use state::{AppRoute, AppState};
 use views::conjugation::ConjugationView;
 use views::dashboard::DashboardView;
 use views::learn::LearnView;
 use views::levels::LevelsView;
+use views::onboarding::OnboardingView;
 use views::practice::PracticeView;
 use views::reading::ReadingView;
 use views::settings::SettingsView;
@@ -22,7 +23,66 @@ fn main() {
 fn App() -> Element {
     let mut state = AppState::init();
 
-    // Boot offline manifest & N5 pack lazily via `read_asset_bytes`.
+    // Install lightweight JS bridges for Android Back presses and async update notifications.
+    use_effect(move || {
+        let _ = document::eval(
+            r#"
+if (!window.__benkyouBridges) {
+  window.__benkyouBridges = true;
+  window.__benkyouPendingBack = false;
+  window.__benkyouBackWaiter = null;
+  window.__benkyouDispatchBack = () => {
+    if (window.__benkyouBackWaiter) {
+      const w = window.__benkyouBackWaiter;
+      window.__benkyouBackWaiter = null;
+      w(true);
+    } else {
+      window.__benkyouPendingBack = true;
+    }
+  };
+  window.__benkyouWaitForBack = () => new Promise((resolve) => {
+    if (window.__benkyouPendingBack) {
+      window.__benkyouPendingBack = false;
+      resolve(true);
+    } else {
+      window.__benkyouBackWaiter = resolve;
+    }
+  });
+
+  window.__benkyouUpdateReady = false;
+  window.__benkyouUpdateWaiter = null;
+  window.__benkyouDispatchUpdate = () => {
+    if (window.__benkyouUpdateWaiter) {
+      const w = window.__benkyouUpdateWaiter;
+      window.__benkyouUpdateWaiter = null;
+      w(true);
+    } else {
+      window.__benkyouUpdateReady = true;
+    }
+  };
+  window.__benkyouWaitForUpdate = () => new Promise((resolve) => {
+    if (window.__benkyouUpdateReady) {
+      window.__benkyouUpdateReady = false;
+      resolve(true);
+      return;
+    }
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      window.__benkyouUpdateWaiter = null;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), 8000);
+    window.__benkyouUpdateWaiter = () => finish(true);
+  });
+}
+"#,
+        );
+    });
+
+    // Boot offline manifest & N5 pack lazily; optionally run one silent read-only update check.
     use_future(move || async move {
         match platform::load_manifest().await {
             Ok(manifest) => {
@@ -38,27 +98,77 @@ fn App() -> Element {
                 }
                 state.sync_widget_pool();
                 state.sync_native_reminders();
-                if let Some(item_id) = platform::consume_pending_open_item_id() {
-                    state.open_word_item(item_id);
+                if state.preferences.read().onboarding_completed {
+                    if let Some(item_id) = platform::consume_pending_open_item_id() {
+                        state.open_word_item(item_id);
+                    }
                 }
             }
             Err(err) => {
                 state.load_error.set(Some(err));
             }
         }
+
+        let should_check = {
+            let prefs = state.preferences.read();
+            prefs.onboarding_completed && prefs.auto_check_updates
+        };
+        if should_check {
+            if let Some(raw) = platform::fetch_latest_release_json().await {
+                if let Ok(Some(info)) = parse_github_release_status(
+                    &raw,
+                    env!("CARGO_PKG_VERSION"),
+                    platform::release_platform(),
+                ) {
+                    state.available_update.set(Some(info));
+                }
+            }
+        }
     });
 
-    // When returning to Benkyou on Android from a home-screen widget tap, open that word immediately.
+    // Sync Android predictive/hardware back callback enablement with the in-app route stack.
+    #[cfg(target_os = "android")]
+    use_effect(move || {
+        let can_back = state.can_go_back();
+        platform::set_android_can_go_back(can_back);
+    });
+
+    // Handle Android Back button presses by popping the in-app route stack.
+    #[cfg(target_os = "android")]
+    use_future(move || async move {
+        loop {
+            let eval = document::eval(
+                "return window.__benkyouWaitForBack ? await window.__benkyouWaitForBack() : false;",
+            );
+            match eval.await {
+                Ok(val) if val.as_bool() == Some(true) => {
+                    let _ = state.go_back();
+                }
+                Ok(_) => {
+                    let _ = document::eval(
+                        "await new Promise((r) => setTimeout(r, 150)); return true;",
+                    )
+                    .await;
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    // When returning to Benkyou on Android from a home-screen widget tap or file picker, handle pending actions.
     #[cfg(target_os = "android")]
     use_future(move || async move {
         loop {
             let eval = document::eval(
                 r#"
 return await new Promise((resolve) => {
+  let done = false;
   const finish = () => {
+    if (done) return;
+    done = true;
     document.removeEventListener("visibilitychange", onVis);
     window.removeEventListener("focus", finish);
-    resolve(true);
+    setTimeout(() => resolve(true), 120);
   };
   const onVis = () => {
     if (!document.hidden) finish();
@@ -71,8 +181,16 @@ return await new Promise((resolve) => {
             if eval.await.is_err() {
                 break;
             }
-            if let Some(item_id) = platform::consume_pending_open_item_id() {
-                state.open_word_item(item_id);
+            if state.preferences.read().onboarding_completed {
+                if let Some(item_id) = platform::consume_pending_open_item_id() {
+                    state.open_word_item(item_id);
+                }
+            }
+            if let Some(raw_json) = platform::consume_pending_import_json() {
+                match state.import_backup_json(&raw_json) {
+                    Ok(()) => state.set_banner("Backup restored from file.", false),
+                    Err(err) => state.set_banner(format!("Could not restore backup: {err}"), true),
+                }
             }
         }
     });
@@ -128,6 +246,11 @@ if (!window.__benkyouKbd) {
     let is_focus = route.is_focus_mode();
     let banner = state.status_banner.read().clone();
     let load_err = state.load_error.read().clone();
+    let show_update = if !is_focus && !*state.update_dismissed.read() {
+        state.available_update.read().clone()
+    } else {
+        None
+    };
 
     let font_css = format!(
         "@font-face {{ font-family: 'KleeOneJLPT'; src: url('{}') format('woff2'); font-weight: 400 700; font-style: normal; font-display: swap; }}",
@@ -174,7 +297,42 @@ if (!window.__benkyouKbd) {
                     }
                 }
 
+                if let Some(info) = show_update {
+                    div { class: "update-card stack-xs",
+                        div { class: "row-between",
+                            strong { class: "body-sm", style: "color: var(--ink);",
+                                {format!("Update available · v{}", info.version)}
+                            }
+                            span { class: "caption quiet tabular",
+                                {format!("Current v{}", env!("CARGO_PKG_VERSION"))}
+                            }
+                        }
+                        if !info.release_notes.is_empty() {
+                            p { class: "caption muted", style: "margin: 0;", "{info.release_notes}" }
+                        }
+                        div { class: "update-actions",
+                            button {
+                                r#type: "button",
+                                class: "btn btn-primary",
+                                onclick: move |_| {
+                                    if !platform::open_external_url(&info.download_url) {
+                                        state.set_banner("Could not open the download link.", true);
+                                    }
+                                },
+                                "Download"
+                            }
+                            button {
+                                r#type: "button",
+                                class: "btn",
+                                onclick: move |_| state.update_dismissed.set(true),
+                                "Later"
+                            }
+                        }
+                    }
+                }
+
                 match route {
+                    AppRoute::Onboarding { step } => rsx! { OnboardingView { state, step } },
                     AppRoute::Dashboard => rsx! { DashboardView { state } },
                     AppRoute::Levels => rsx! { LevelsView { state } },
                     AppRoute::Settings => rsx! { SettingsView { state } },
@@ -206,7 +364,7 @@ if (!window.__benkyouKbd) {
                                     r#type: "button",
                                     class: if is_today { "dock-tab active" } else { "dock-tab" },
                                     "aria-current": if is_today { "page" } else { "" },
-                                    onclick: move |_| state.route.set(AppRoute::Dashboard),
+                                    onclick: move |_| state.navigate_tab(AppRoute::Dashboard),
                                     svg {
                                         width: "18",
                                         height: "18",
@@ -232,7 +390,7 @@ if (!window.__benkyouKbd) {
                                     onclick: move |_| {
                                         let lvl = *state.selected_level.read();
                                         state.ensure_pack_async(lvl);
-                                        state.route.set(AppRoute::Levels);
+                                        state.navigate_tab(AppRoute::Levels);
                                     },
                                     svg {
                                         width: "18",
@@ -257,7 +415,7 @@ if (!window.__benkyouKbd) {
                                     "aria-label": "Settings",
                                     title: "Settings",
                                     "aria-current": if is_settings { "page" } else { "" },
-                                    onclick: move |_| state.route.set(AppRoute::Settings),
+                                    onclick: move |_| state.navigate_tab(AppRoute::Settings),
                                     svg {
                                         width: "18",
                                         height: "18",

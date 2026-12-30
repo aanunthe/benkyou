@@ -7,6 +7,7 @@ fn main() {
             .flag("-fobjc-arc")
             .compile("benkyou_ios_notify");
         println!("cargo:rustc-link-lib=framework=Foundation");
+        println!("cargo:rustc-link-lib=framework=UIKit");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
     }
 }

@@ -317,7 +317,7 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                                                 onclick: move |_| {
                                                                     state.ensure_pack_async(stage.level());
                                                                     if is_learned {
-                                                                        state.route.set(AppRoute::Practice {
+                                                                        state.navigate_to(AppRoute::Practice {
                                                                             single_item: Some((
                                                                                 item_id,
                                                                                 if has_w {
@@ -328,7 +328,7 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                                                             )),
                                                                         });
                                                                     } else {
-                                                                        state.route.set(AppRoute::Learn {
+                                                                        state.navigate_to(AppRoute::Learn {
                                                                             item_id,
                                                                             in_session: false,
                                                                         });
@@ -377,14 +377,14 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                                                     onclick: move |_| {
                                                                         state.ensure_pack_async(stage.level());
                                                                         if is_learned {
-                                                                            state.route.set(AppRoute::Practice {
+                                                                            state.navigate_to(AppRoute::Practice {
                                                                                 single_item: Some((
                                                                                     item_id,
                                                                                     SkillTrack::ContextReading,
                                                                                 )),
                                                                             });
                                                                         } else {
-                                                                            state.route.set(AppRoute::Learn {
+                                                                            state.navigate_to(AppRoute::Learn {
                                                                                 item_id,
                                                                                 in_session: false,
                                                                             });
@@ -437,14 +437,14 @@ pub fn LevelsView(mut state: AppState) -> Element {
                                                                     onclick: move |_| {
                                                                         state.ensure_pack_async(stage.level());
                                                                         if is_learned {
-                                                                            state.route.set(AppRoute::Practice {
+                                                                            state.navigate_to(AppRoute::Practice {
                                                                                 single_item: Some((
                                                                                     item_id,
                                                                                     SkillTrack::Grammar,
                                                                                 )),
                                                                             });
                                                                         } else {
-                                                                            state.route.set(AppRoute::Learn {
+                                                                            state.navigate_to(AppRoute::Learn {
                                                                                 item_id,
                                                                                 in_session: false,
                                                                             });

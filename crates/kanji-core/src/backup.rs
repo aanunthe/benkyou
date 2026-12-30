@@ -4,6 +4,7 @@ use crate::model::{CurriculumStage, ThemeMode};
 use crate::planner::CertificationPlan;
 use crate::reminders::ReminderSettings;
 use crate::srs::{CardProgress, ReviewLogEntry};
+use crate::update::AppPreferences;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -34,6 +35,8 @@ pub struct BackupSnapshot {
     pub adaptive_profile: AdaptiveProfile,
     #[serde(default)]
     pub reminders: ReminderSettings,
+    #[serde(default)]
+    pub preferences: AppPreferences,
 }
 
 impl BackupSnapshot {

@@ -2,7 +2,9 @@ use crate::platform;
 use crate::state::AppState;
 use chrono::{NaiveDate, Utc};
 use dioxus::prelude::*;
-use kanji_core::{upcoming_jlpt_dates, ALL_WEEKDAYS_MASK, MAX_REMINDER_SLOTS};
+use kanji_core::{
+    parse_github_release_status, upcoming_jlpt_dates, ALL_WEEKDAYS_MASK, MAX_REMINDER_SLOTS,
+};
 
 const DAY_LABELS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
 
@@ -25,6 +27,7 @@ pub fn SettingsView(mut state: AppState) -> Element {
     let mut licenses_open = use_signal(|| false);
     let mut reminder_notice = use_signal(|| Option::<(String, bool)>::None);
     let mut exam_notice = use_signal(|| Option::<(String, bool)>::None);
+    let mut update_notice = use_signal(|| Option::<(String, bool)>::None);
 
     let initial_date_str = state
         .plan
@@ -36,7 +39,10 @@ pub fn SettingsView(mut state: AppState) -> Element {
 
     let manifest_opt = state.manifest.read().clone();
     let reminders = state.reminders.read().clone();
+    let prefs = state.preferences.read().clone();
     let current_plan = state.plan.read().clone();
+    let update_busy = *state.update_check_busy.read();
+    let avail_update = state.available_update.read().clone();
     let today = Utc::now().date_naive();
     let quick_dates = upcoming_jlpt_dates(today, 2);
     let native_notify = platform::supports_native_notifications();
@@ -294,15 +300,44 @@ pub fn SettingsView(mut state: AppState) -> Element {
                         onclick: move |_| {
                             match state.export_backup_json() {
                                 Ok(json) => {
-                                    backup_json_text.set(json.clone());
-                                    backup_open.set(true);
-                                    let downloaded = platform::trigger_json_download("benkyou-backup.json", &json);
-                                    let msg = if downloaded {
-                                        "Exported benkyou-backup.json."
-                                    } else {
-                                        "Backup ready below to copy."
-                                    };
-                                    backup_notice.set(Some((msg.into(), false)));
+                                    let filename = format!(
+                                        "benkyou-backup-{}.json",
+                                        Utc::now().format("%Y-%m-%d")
+                                    );
+                                    match platform::export_backup_file(&filename, &json) {
+                                        platform::ExportOutcome::PickerOpened(name) => {
+                                            backup_open.set(false);
+                                            backup_json_text.set(String::new());
+                                            backup_notice.set(Some((
+                                                format!("Choose where to save {name}."),
+                                                false,
+                                            )));
+                                        }
+                                        platform::ExportOutcome::Downloaded(name) => {
+                                            backup_open.set(false);
+                                            backup_json_text.set(String::new());
+                                            backup_notice.set(Some((
+                                                format!("Exported {name}."),
+                                                false,
+                                            )));
+                                        }
+                                        platform::ExportOutcome::SavedToPath(path) => {
+                                            backup_open.set(false);
+                                            backup_json_text.set(String::new());
+                                            backup_notice.set(Some((
+                                                format!("Saved backup to {path}."),
+                                                false,
+                                            )));
+                                        }
+                                        platform::ExportOutcome::Unavailable => {
+                                            backup_json_text.set(json);
+                                            backup_open.set(true);
+                                            backup_notice.set(Some((
+                                                "Could not open Files — copy the backup JSON below.".into(),
+                                                true,
+                                            )));
+                                        }
+                                    }
                                 }
                                 Err(err) => backup_notice.set(Some((err, true))),
                             }
@@ -316,13 +351,33 @@ pub fn SettingsView(mut state: AppState) -> Element {
                             let next = !*backup_open.read();
                             backup_open.set(next);
                         },
-                        if *backup_open.read() { "Hide JSON" } else { "Restore backup" }
+                        if *backup_open.read() { "Hide restore" } else { "Restore backup" }
                     }
                 }
                 if *backup_open.read() {
+                    if platform::supports_native_file_import() {
+                        button {
+                            r#type: "button",
+                            class: "btn btn-primary",
+                            style: "align-self: flex-start;",
+                            onclick: move |_| {
+                                if !platform::trigger_json_import() {
+                                    backup_notice.set(Some((
+                                        "Could not open Files — paste the JSON below instead.".into(),
+                                        true,
+                                    )));
+                                }
+                            },
+                            "Choose JSON file"
+                        }
+                    }
                     textarea {
                         class: "textarea",
-                        placeholder: "Paste exported backup JSON here",
+                        placeholder: if platform::supports_native_file_import() {
+                            "Or paste backup JSON here"
+                        } else {
+                            "Paste exported backup JSON here"
+                        },
                         value: "{backup_json_text}",
                         oninput: move |e| backup_json_text.set(e.value()),
                     }
@@ -358,6 +413,114 @@ pub fn SettingsView(mut state: AppState) -> Element {
                 }
             }
 
+            // Optional GitHub Releases update check (zero user or study data sent)
+            section { class: "section stack-sm",
+                div { class: "row-between",
+                    h2 { class: "section-heading", "Updates" }
+                    button {
+                        r#type: "button",
+                        class: if prefs.auto_check_updates { "btn btn-primary" } else { "btn" },
+                        style: "min-height: 36px; padding: 6px 12px; font-size: 0.82rem;",
+                        onclick: move |_| {
+                            let next = !state.preferences.read().auto_check_updates;
+                            if let Err(err) = state.set_auto_check_updates(next) {
+                                update_notice.set(Some((err, true)));
+                            } else {
+                                let msg = if next {
+                                    "Automatic update check turned on."
+                                } else {
+                                    "Automatic update check turned off."
+                                };
+                                update_notice.set(Some((msg.into(), false)));
+                            }
+                        },
+                        if prefs.auto_check_updates { "On" } else { "Off" }
+                    }
+                }
+                p { class: "caption muted", style: "margin: 0;",
+                    "Check GitHub Releases once on launch. Sends zero personal or study data."
+                }
+                div { class: "update-actions",
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        disabled: update_busy,
+                        onclick: move |_| {
+                            if *state.update_check_busy.read() {
+                                return;
+                            }
+                            state.update_check_busy.set(true);
+                            update_notice.set(None);
+                            spawn(async move {
+                                let fetched = platform::fetch_latest_release_json().await;
+                                state.update_check_busy.set(false);
+                                match fetched {
+                                    Some(raw) => match parse_github_release_status(
+                                        &raw,
+                                        env!("CARGO_PKG_VERSION"),
+                                        platform::release_platform(),
+                                    ) {
+                                        Ok(Some(info)) => {
+                                            let ver = info.version.clone();
+                                            state.available_update.set(Some(info));
+                                            state.update_dismissed.set(false);
+                                            update_notice.set(Some((
+                                                format!("Update v{ver} is available."),
+                                                false,
+                                            )));
+                                        }
+                                        Ok(None) => {
+                                            state.available_update.set(None);
+                                            update_notice.set(Some((
+                                                format!(
+                                                    "You're on the latest version (v{}).",
+                                                    env!("CARGO_PKG_VERSION")
+                                                ),
+                                                false,
+                                            )));
+                                        }
+                                        Err(_) => {
+                                            update_notice.set(Some((
+                                                "Could not parse release metadata from GitHub.".into(),
+                                                true,
+                                            )));
+                                        }
+                                    },
+                                    None => {
+                                        update_notice.set(Some((
+                                            "Could not reach GitHub — check your connection and try again.".into(),
+                                            true,
+                                        )));
+                                    }
+                                }
+                            });
+                        },
+                        if update_busy { "Checking..." } else { "Check now" }
+                    }
+                    if let Some(info) = avail_update.clone() {
+                        button {
+                            r#type: "button",
+                            class: "btn btn-primary",
+                            onclick: move |_| {
+                                if !platform::open_external_url(&info.download_url) {
+                                    update_notice.set(Some((
+                                        "Could not open the download link.".into(),
+                                        true,
+                                    )));
+                                }
+                            },
+                            {format!("Download v{}", info.version)}
+                        }
+                    }
+                }
+                if let Some((msg, is_err)) = update_notice.read().as_ref() {
+                    div {
+                        class: if *is_err { "notice error" } else { "notice ok" },
+                        "{msg}"
+                    }
+                }
+            }
+
             // Explicit app license only (Apache-2.0)
             section { class: "section",
                 h2 { class: "section-heading", "About" }
@@ -373,7 +536,7 @@ pub fn SettingsView(mut state: AppState) -> Element {
                     "License: Apache-2.0"
                 }
                 p { class: "caption quiet", style: "margin: 0;",
-                    "Benkyou is open-source software licensed under the Apache License, Version 2.0. It sends no data over the internet."
+                    "Benkyou is open-source software licensed under the Apache License, Version 2.0. All study progress stays 100% local on this device; optional update checks only read public GitHub release metadata."
                 }
             }
 

@@ -8,6 +8,7 @@ use crate::srs::{
     CardKey, CardProgress, FsrsMemory, ProgressSnapshot, ReviewLogEntry, ReviewRating,
 };
 use crate::storage::{StorageError, UserStore};
+use crate::update::AppPreferences;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
@@ -155,6 +156,18 @@ impl UserStore for SqliteUserStore {
     fn save_reminders(&mut self, settings: &ReminderSettings) -> Result<(), StorageError> {
         let raw = serde_json::to_string(settings)?;
         self.set_kv("reminder_settings", &raw)
+    }
+
+    fn load_preferences(&self) -> Result<AppPreferences, StorageError> {
+        let Some(raw) = self.get_kv("app_preferences")? else {
+            return Ok(AppPreferences::default());
+        };
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    fn save_preferences(&mut self, prefs: &AppPreferences) -> Result<(), StorageError> {
+        let raw = serde_json::to_string(prefs)?;
+        self.set_kv("app_preferences", &raw)
     }
 
     fn load_theme(&self) -> Result<ThemeMode, StorageError> {
@@ -511,6 +524,12 @@ impl UserStore for SqliteUserStore {
         tx.execute(
             "INSERT INTO kv_meta (key, value) VALUES ('reminder_settings', ?1)",
             params![reminders_raw],
+        )
+        .map_err(|e| StorageError::Backend(e.to_string()))?;
+        let prefs_raw = serde_json::to_string(&backup.preferences)?;
+        tx.execute(
+            "INSERT INTO kv_meta (key, value) VALUES ('app_preferences', ?1)",
+            params![prefs_raw],
         )
         .map_err(|e| StorageError::Backend(e.to_string()))?;
 

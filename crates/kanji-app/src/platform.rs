@@ -202,44 +202,192 @@ fn app_data_db_path() -> Option<std::path::PathBuf> {
     }
 }
 
-/// Triggers a browser file download for JSON backup on Web/PWA.
-#[cfg(target_arch = "wasm32")]
-pub fn trigger_json_download(filename: &str, json: &str) -> bool {
-    use wasm_bindgen::JsCast;
-    let Some(window) = web_sys::window() else {
-        return false;
-    };
-    let Some(document) = window.document() else {
-        return false;
-    };
-    let parts = js_sys::Array::new();
-    parts.push(&wasm_bindgen::JsValue::from_str(json));
-    let bag = web_sys::BlobPropertyBag::new();
-    bag.set_type("application/json");
-    let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&parts, &bag) else {
-        return false;
-    };
-    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
-        return false;
-    };
-    let Ok(elem) = document.create_element("a") else {
-        let _ = web_sys::Url::revoke_object_url(&url);
-        return false;
-    };
-    let Ok(anchor) = elem.dyn_into::<web_sys::HtmlAnchorElement>() else {
-        let _ = web_sys::Url::revoke_object_url(&url);
-        return false;
-    };
-    anchor.set_href(&url);
-    anchor.set_download(filename);
-    anchor.click();
-    let _ = web_sys::Url::revoke_object_url(&url);
-    true
+/// Result of exporting a JSON backup file on the current platform.
+#[allow(dead_code)]
+pub enum ExportOutcome {
+    PickerOpened(String),
+    Downloaded(String),
+    SavedToPath(String),
+    Unavailable,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub fn trigger_json_download(_filename: &str, _json: &str) -> bool {
-    false
+#[cfg(target_os = "ios")]
+unsafe extern "C" {
+    fn benkyou_ios_sync_reminders(json_utf8: *const std::ffi::c_char);
+    fn benkyou_ios_export_json(
+        filename_utf8: *const std::ffi::c_char,
+        json_utf8: *const std::ffi::c_char,
+    ) -> std::ffi::c_int;
+    fn benkyou_ios_check_updates(url_utf8: *const std::ffi::c_char);
+    fn benkyou_ios_consume_update_result() -> *mut std::ffi::c_char;
+    fn benkyou_ios_free_string(ptr: *mut std::ffi::c_char);
+    fn benkyou_ios_open_url(url_utf8: *const std::ffi::c_char) -> std::ffi::c_int;
+}
+
+/// Exports the backup JSON directly to the user's Files / save picker / Downloads.
+pub fn export_backup_file(filename: &str, json: &str) -> ExportOutcome {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(window) = web_sys::window() else {
+            return ExportOutcome::Unavailable;
+        };
+        let Some(document) = window.document() else {
+            return ExportOutcome::Unavailable;
+        };
+        let parts = js_sys::Array::new();
+        parts.push(&wasm_bindgen::JsValue::from_str(json));
+        let bag = web_sys::BlobPropertyBag::new();
+        bag.set_type("application/json");
+        let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&parts, &bag) else {
+            return ExportOutcome::Unavailable;
+        };
+        let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+            return ExportOutcome::Unavailable;
+        };
+        let Ok(elem) = document.create_element("a") else {
+            let _ = web_sys::Url::revoke_object_url(&url);
+            return ExportOutcome::Unavailable;
+        };
+        let Ok(anchor) = elem.dyn_into::<web_sys::HtmlAnchorElement>() else {
+            let _ = web_sys::Url::revoke_object_url(&url);
+            return ExportOutcome::Unavailable;
+        };
+        anchor.set_href(&url);
+        anchor.set_download(filename);
+        anchor.click();
+        let _ = web_sys::Url::revoke_object_url(&url);
+        ExportOutcome::Downloaded(filename.to_string())
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        let launched = with_android_activity(|env, activity| {
+            let jname = env.new_string(filename).ok()?;
+            let jjson = env.new_string(json).ok()?;
+            let res = env
+                .call_method(
+                    activity,
+                    "exportBackupToFiles",
+                    "(Ljava/lang/String;Ljava/lang/String;)Z",
+                    &[
+                        jni::objects::JValue::Object(&jname),
+                        jni::objects::JValue::Object(&jjson),
+                    ],
+                )
+                .ok()?
+                .z()
+                .ok()?;
+            Some(res)
+        })
+        .unwrap_or(false);
+        if launched {
+            ExportOutcome::PickerOpened(filename.to_string())
+        } else {
+            ExportOutcome::Unavailable
+        }
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        let (Ok(c_name), Ok(c_json)) = (
+            std::ffi::CString::new(filename),
+            std::ffi::CString::new(json),
+        ) else {
+            return ExportOutcome::Unavailable;
+        };
+        let ok = unsafe { benkyou_ios_export_json(c_name.as_ptr(), c_json.as_ptr()) };
+        if ok != 0 {
+            ExportOutcome::PickerOpened(filename.to_string())
+        } else {
+            ExportOutcome::Unavailable
+        }
+    }
+
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios"),
+        feature = "desktop"
+    ))]
+    {
+        let target_dir = directories::UserDirs::new()
+            .and_then(|u| {
+                u.download_dir()
+                    .or_else(|| u.document_dir())
+                    .or_else(|| Some(u.home_dir()))
+                    .map(std::path::Path::to_path_buf)
+            })
+            .or_else(|| {
+                directories::ProjectDirs::from("org", "aanunthe", "benkyou")
+                    .map(|d| d.data_local_dir().to_path_buf())
+            });
+        let Some(dir) = target_dir else {
+            return ExportOutcome::Unavailable;
+        };
+        if std::fs::create_dir_all(&dir).is_err() {
+            return ExportOutcome::Unavailable;
+        }
+        let path = dir.join(filename);
+        if std::fs::write(&path, json).is_ok() {
+            ExportOutcome::SavedToPath(path.display().to_string())
+        } else {
+            ExportOutcome::Unavailable
+        }
+    }
+
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios"),
+        not(feature = "desktop")
+    ))]
+    {
+        let _ = (filename, json);
+        ExportOutcome::Unavailable
+    }
+}
+
+/// Returns true on platforms where Benkyou can open a native file picker to restore a backup JSON.
+pub fn supports_native_file_import() -> bool {
+    cfg!(target_os = "android")
+}
+
+/// Launches the native file picker to select a backup JSON file for restore.
+pub fn trigger_json_import() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        with_android_activity(|env, activity| {
+            env.call_method(activity, "openBackupFromFiles", "()Z", &[])
+                .ok()?
+                .z()
+                .ok()
+        })
+        .unwrap_or(false)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        false
+    }
+}
+
+/// Atomically consumes a backup JSON file selected via the Android document picker.
+#[cfg(target_os = "android")]
+pub fn consume_pending_import_json() -> Option<String> {
+    with_android_activity(|env, activity| {
+        let obj = env
+            .call_method(activity, "consumePendingImportJson", "()Ljava/lang/String;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        if obj.is_null() {
+            return None;
+        }
+        let jstr = jni::objects::JString::from(obj);
+        let text: String = env.get_string(&jstr).ok()?.into();
+        Some(text)
+    })
 }
 
 /// Returns true on platforms that deliver offline OS-level local reminder notifications.
@@ -263,11 +411,6 @@ fn with_android_activity<R>(
         let _ = env.exception_clear();
     }
     res
-}
-
-#[cfg(target_os = "ios")]
-unsafe extern "C" {
-    fn benkyou_ios_sync_reminders(json_utf8: *const std::ffi::c_char);
 }
 
 /// Synchronizes offline recurring reminder notifications with the OS scheduler.
@@ -327,6 +470,210 @@ pub fn sync_native_widget_pool(payload: &kanji_core::WidgetPoolPayload) {
     #[cfg(not(target_os = "android"))]
     {
         let _ = json;
+    }
+}
+
+/// Returns the platform category used to pick release assets from GitHub Releases.
+pub fn release_platform() -> kanji_core::ReleasePlatform {
+    if cfg!(target_os = "android") {
+        kanji_core::ReleasePlatform::Android
+    } else if cfg!(target_os = "ios") {
+        kanji_core::ReleasePlatform::Ios
+    } else {
+        kanji_core::ReleasePlatform::Other
+    }
+}
+
+/// Syncs whether Android's predictive/hardware back callback should intercept Back presses.
+#[cfg(target_os = "android")]
+pub fn set_android_can_go_back(can_go_back: bool) {
+    let _ = with_android_activity(|env, activity| {
+        env.call_method(
+            activity,
+            "setCanGoBack",
+            "(Z)V",
+            &[jni::objects::JValue::Bool(u8::from(can_go_back))],
+        )
+        .ok()?;
+        Some(())
+    });
+}
+
+#[cfg(target_os = "android")]
+fn trigger_android_update_check() {
+    let _ = with_android_activity(|env, activity| {
+        let jurl = env.new_string(kanji_core::GITHUB_LATEST_RELEASE_API).ok()?;
+        env.call_method(
+            activity,
+            "checkForUpdatesAsync",
+            "(Ljava/lang/String;)V",
+            &[jni::objects::JValue::Object(&jurl)],
+        )
+        .ok()?;
+        Some(())
+    });
+}
+
+#[cfg(target_os = "android")]
+fn consume_android_update_result() -> Option<String> {
+    with_android_activity(|env, activity| {
+        let obj = env
+            .call_method(
+                activity,
+                "consumePendingUpdateResult",
+                "()Ljava/lang/String;",
+                &[],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        if obj.is_null() {
+            return None;
+        }
+        let jstr = jni::objects::JString::from(obj);
+        let text: String = env.get_string(&jstr).ok()?.into();
+        Some(text)
+    })
+}
+
+/// Fetches the latest public GitHub Release JSON via a single read-only GET (zero user data sent).
+pub async fn fetch_latest_release_json() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        trigger_android_update_check();
+        let _ = document::eval(
+            "return window.__benkyouWaitForUpdate ? await window.__benkyouWaitForUpdate() : false;",
+        )
+        .await;
+        let raw = consume_android_update_result()?;
+        if raw == "__ERROR__" {
+            None
+        } else {
+            Some(raw)
+        }
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        let c_url = std::ffi::CString::new(kanji_core::GITHUB_LATEST_RELEASE_API).ok()?;
+        unsafe {
+            benkyou_ios_check_updates(c_url.as_ptr());
+        }
+        for _ in 0..20 {
+            let _ = document::eval("await new Promise((r) => setTimeout(r, 350)); return true;").await;
+            let ptr = unsafe { benkyou_ios_consume_update_result() };
+            if !ptr.is_null() {
+                let raw = unsafe {
+                    let s = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
+                    benkyou_ios_free_string(ptr);
+                    s
+                };
+                return if raw == "__ERROR__" { None } else { Some(raw) };
+            }
+        }
+        None
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let url_json = serde_json::to_string(kanji_core::GITHUB_LATEST_RELEASE_API).ok()?;
+        let script = format!(
+            r#"
+const ctrl = new AbortController();
+const timer = setTimeout(() => ctrl.abort(), 6000);
+try {{
+  const res = await fetch({url_json}, {{
+    method: "GET",
+    headers: {{ "Accept": "application/vnd.github+json" }},
+    cache: "no-store",
+    signal: ctrl.signal,
+  }});
+  if (!res.ok) return null;
+  const text = await res.text();
+  return text.length <= 524288 ? text : null;
+}} catch (_) {{
+  return null;
+}} finally {{
+  clearTimeout(timer);
+}}
+"#
+        );
+        let val = document::eval(&script).await.ok()?;
+        val.as_str().map(str::to_string)
+    }
+}
+
+/// Opens an allowlisted Benkyou GitHub Releases URL in the device browser.
+pub fn open_external_url(url: &str) -> bool {
+    if !kanji_core::is_allowed_release_url(url) {
+        return false;
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        with_android_activity(|env, activity| {
+            let jurl = env.new_string(url).ok()?;
+            env.call_method(
+                activity,
+                "openExternalUrl",
+                "(Ljava/lang/String;)Z",
+                &[jni::objects::JValue::Object(&jurl)],
+            )
+            .ok()?
+            .z()
+            .ok()
+        })
+        .unwrap_or(false)
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        let Ok(c_url) = std::ffi::CString::new(url) else {
+            return false;
+        };
+        unsafe { benkyou_ios_open_url(c_url.as_ptr()) != 0 }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Ok(url_json) = serde_json::to_string(url) else {
+            return false;
+        };
+        let _ = document::eval(&format!(
+            "window.open({url_json}, '_blank', 'noopener,noreferrer');"
+        ));
+        true
+    }
+
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
+    {
+        #[cfg(target_os = "linux")]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(url)
+                .spawn()
+                .is_ok()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open").arg(url).spawn().is_ok()
+        }
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("cmd")
+                .args(["/C", "start", "", url])
+                .spawn()
+                .is_ok()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            let _ = url;
+            false
+        }
     }
 }
 

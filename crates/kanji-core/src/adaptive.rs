@@ -1,6 +1,9 @@
 use crate::confusables::confusable_peers;
 use crate::model::{CurriculumManifest, CurriculumStage, ItemId, ItemKind, ManifestEntry, SkillTrack};
-use crate::session::{DailySessionPlan, RecallAngle, SessionCard, SessionCardKind, TodayQuota};
+use crate::session::{
+    supports_meaning_to_reading, DailySessionPlan, RecallAngle, SessionCard, SessionCardKind,
+    TodayQuota,
+};
 use crate::srs::{CardKey, CardProgress, ProgressSnapshot, ReviewRating};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -475,7 +478,13 @@ pub fn pick_recall_angle(
             } else {
                 match card.reps % 3 {
                     1 => RecallAngle::ReadingToCharacter,
-                    2 => RecallAngle::MeaningToReading,
+                    2 => {
+                        if supports_meaning_to_reading(entry) {
+                            RecallAngle::MeaningToReading
+                        } else {
+                            RecallAngle::ReadingToCharacter
+                        }
+                    }
                     _ => RecallAngle::Standard,
                 }
             }
@@ -981,7 +990,7 @@ pub fn build_weak_spot_gauntlet(
             SkillTrack::ContextReading => {
                 if let Some(entry) = entry_map.get(&key.item_id).copied() {
                     if !entry.primary_meaning.is_empty() && !entry.primary_reading.is_empty() {
-                        if idx % 2 == 0 {
+                        if idx % 2 == 0 && supports_meaning_to_reading(entry) {
                             RecallAngle::MeaningToReading
                         } else {
                             RecallAngle::ReadingToCharacter

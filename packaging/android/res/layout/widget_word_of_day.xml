@@ -4,7 +4,6 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
-    android:gravity="center_vertical"
     android:orientation="vertical"
     android:padding="14dp">
 
@@ -20,6 +19,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:includeFontPadding="false"
             android:letterSpacing="0.06"
             android:maxLines="1"
             android:text="BENKYOU · N5"
@@ -34,6 +34,7 @@
             android:background="@drawable/widget_btn_bg"
             android:contentDescription="Next word"
             android:gravity="center"
+            android:includeFontPadding="false"
             android:minWidth="32dp"
             android:minHeight="28dp"
             android:paddingHorizontal="8dp"
@@ -42,37 +43,51 @@
             android:textSize="15sp" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/wotd_word"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="勉強"
-        android:textColor="#F2F2F2"
-        android:textSize="26sp"
-        android:textStyle="bold" />
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/wotd_reading"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="1dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="べんきょう · benkyou"
-        android:textColor="#B0B0B0"
-        android:textSize="13sp" />
+        <TextView
+            android:id="@+id/wotd_word"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1.8"
+            android:ellipsize="end"
+            android:gravity="center_vertical|start"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="勉強"
+            android:textColor="#F2F2F2"
+            android:textSize="32sp"
+            android:textStyle="bold" />
 
-    <TextView
-        android:id="@+id/wotd_meaning"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
-        android:ellipsize="end"
-        android:maxLines="2"
-        android:text="study"
-        android:textColor="#E0E0E0"
-        android:textSize="13sp" />
+        <TextView
+            android:id="@+id/wotd_reading"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="0.9"
+            android:ellipsize="end"
+            android:gravity="center_vertical|start"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="べんきょう · benkyou"
+            android:textColor="#B0B0B0"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/wotd_meaning"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1.1"
+            android:ellipsize="end"
+            android:gravity="center_vertical|start"
+            android:includeFontPadding="false"
+            android:maxLines="2"
+            android:text="study"
+            android:textColor="#E0E0E0"
+            android:textSize="15sp" />
+    </LinearLayout>
 </LinearLayout>

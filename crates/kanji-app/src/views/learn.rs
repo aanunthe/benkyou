@@ -37,23 +37,23 @@ fn advance_from_learn(
             state.session_index.set(next_idx);
             match next_card.kind {
                 SessionCardKind::Learn => {
-                    state.route.set(AppRoute::Learn {
+                    state.replace_route(AppRoute::Learn {
                         item_id: next_card.item_id,
                         in_session: true,
                     });
                 }
                 SessionCardKind::Review(_) => {
-                    state.route.set(AppRoute::Practice { single_item: None });
+                    state.replace_route(AppRoute::Practice { single_item: None });
                 }
             }
         } else {
             state.active_session.set(None);
-            state.route.set(AppRoute::Practice {
+            state.replace_route(AppRoute::Practice {
                 single_item: Some((item.id, item.primary_track())),
             });
         }
     } else {
-        state.route.set(AppRoute::Practice {
+        state.replace_route(AppRoute::Practice {
             single_item: Some((
                 item.id,
                 if item.has_writing_track() && !graduate_writing {
@@ -107,7 +107,9 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                 button {
                     r#type: "button",
                     class: "btn-text",
-                    onclick: move |_| state.route.set(AppRoute::Dashboard),
+                    onclick: move |_| {
+                        let _ = state.go_back();
+                    },
                     "Close"
                 }
             }
@@ -173,7 +175,7 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                         if in_session {
                             state.active_session.set(None);
                         }
-                        state.route.set(AppRoute::Dashboard);
+                        let _ = state.go_back();
                     },
                     "Close"
                 }

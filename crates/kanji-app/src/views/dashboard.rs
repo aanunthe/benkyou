@@ -17,13 +17,13 @@ fn launch_session(mut state: AppState, session: DailySessionPlan, fallback_level
         state.session_index.set(0);
         match first.kind {
             SessionCardKind::Learn => {
-                state.route.set(AppRoute::Learn {
+                state.navigate_to(AppRoute::Learn {
                     item_id: first.item_id,
                     in_session: true,
                 });
             }
             SessionCardKind::Review(_) => {
-                state.route.set(AppRoute::Practice { single_item: None });
+                state.navigate_to(AppRoute::Practice { single_item: None });
             }
         }
     }
@@ -175,7 +175,7 @@ pub fn DashboardView(mut state: AppState) -> Element {
                             r#type: "button",
                             class: "btn",
                             onclick: move |_| {
-                                state.route.set(AppRoute::Conjugation);
+                                state.navigate_to(AppRoute::Conjugation);
                             },
                             "Conjugation"
                         }
@@ -183,7 +183,7 @@ pub fn DashboardView(mut state: AppState) -> Element {
                             r#type: "button",
                             class: "btn",
                             onclick: move |_| {
-                                state.route.set(AppRoute::Reading);
+                                state.navigate_to(AppRoute::Reading);
                             },
                             "Reading"
                         }

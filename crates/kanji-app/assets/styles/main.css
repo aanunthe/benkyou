@@ -1733,6 +1733,65 @@ textarea:focus-visible {
   color: var(--ink);
 }
 
+/* First-boot onboarding (matte-black, zero blue hue) */
+.onboard-shell {
+  width: min(100%, 560px);
+  margin: 0 auto;
+  flex: 1;
+  justify-content: flex-start;
+  padding-top: clamp(8px, 3vh, 28px);
+}
+
+.onboard-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onboard-glyph {
+  font-size: clamp(2.6rem, 8vw, 3.8rem);
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--target-ink);
+  letter-spacing: 0.04em;
+}
+
+.onboard-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: clamp(14px, 3vw, 20px);
+}
+
+.onboard-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onboard-actions {
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+/* Startup release update banner */
+.update-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .focus-progress-fill,
   .dock-tab,

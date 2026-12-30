@@ -1,4 +1,4 @@
-use crate::state::{AppRoute, AppState};
+use crate::state::AppState;
 use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
@@ -207,7 +207,9 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                         button {
                             r#type: "button",
                             class: "btn btn-block",
-                            onclick: move |_| state.route.set(AppRoute::Dashboard),
+                            onclick: move |_| {
+                                let _ = state.go_back();
+                            },
                             "Done"
                         }
                     }
@@ -225,7 +227,9 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                 r#type: "button",
                 class: "btn-text",
                 "data-kbd": "esc",
-                onclick: move |_| state.route.set(AppRoute::Dashboard),
+                onclick: move |_| {
+                    let _ = state.go_back();
+                },
                 "Close"
             }
             div { class: "focus-progress",

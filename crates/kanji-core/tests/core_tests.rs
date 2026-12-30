@@ -634,9 +634,19 @@ fn adaptive_timing_engine_and_no_skip_gating() {
         lapses,
         last_reviewed_at: Some(now),
     };
+    // Hiragana single-character items must never enter MeaningToReading or leak their own glyph.
     assert_eq!(pick_recall_angle(target, &mk_card(target.id, SkillTrack::ContextReading, 0, 0, 1.0), &fast), RecallAngle::Standard);
     assert_eq!(pick_recall_angle(target, &mk_card(target.id, SkillTrack::ContextReading, 1, 0, 2.0), &fast), RecallAngle::ReadingToCharacter);
-    assert_eq!(pick_recall_angle(target, &mk_card(target.id, SkillTrack::ContextReading, 2, 0, 3.0), &fast), RecallAngle::MeaningToReading);
+    assert_eq!(pick_recall_angle(target, &mk_card(target.id, SkillTrack::ContextReading, 2, 0, 3.0), &fast), RecallAngle::ReadingToCharacter);
+
+    let kanji_target = manifest
+        .entries_in_stage(CurriculumStage::N5Kanji)
+        .into_iter()
+        .find(|e| e.kind == ItemKind::Kanji)
+        .unwrap();
+    assert_eq!(pick_recall_angle(kanji_target, &mk_card(kanji_target.id, SkillTrack::ContextReading, 0, 0, 1.0), &fast), RecallAngle::Standard);
+    assert_eq!(pick_recall_angle(kanji_target, &mk_card(kanji_target.id, SkillTrack::ContextReading, 1, 0, 2.0), &fast), RecallAngle::ReadingToCharacter);
+    assert_eq!(pick_recall_angle(kanji_target, &mk_card(kanji_target.id, SkillTrack::ContextReading, 2, 0, 3.0), &fast), RecallAngle::MeaningToReading);
 
     let g_entry = manifest.entries.iter().find(|e| e.kind == ItemKind::Grammar).unwrap();
     assert_eq!(
@@ -658,7 +668,22 @@ fn adaptive_timing_engine_and_no_skip_gating() {
     let gauntlet = build_weak_spot_gauntlet(&manifest, &snap_g, &slow, 10);
     assert_eq!(gauntlet.cards.len(), 2);
     assert_eq!(gauntlet.cards[0].item_id, weak_id);
-    assert_eq!(gauntlet.cards[0].angle, RecallAngle::MeaningToReading);
+    assert_eq!(gauntlet.cards[0].angle, RecallAngle::ReadingToCharacter);
+
+    let mut snap_k = ProgressSnapshot::default();
+    snap_k.exam_unlocked_stages.extend([
+        CurriculumStage::N5Hiragana,
+        CurriculumStage::N5Katakana,
+        CurriculumStage::N5Kanji,
+    ]);
+    snap_k.cards.insert(
+        CardKey::new(kanji_target.id, SkillTrack::ContextReading),
+        mk_card(kanji_target.id, SkillTrack::ContextReading, 3, 4, 1.2),
+    );
+    let k_gauntlet = build_weak_spot_gauntlet(&manifest, &snap_k, &slow, 10);
+    assert_eq!(k_gauntlet.cards.len(), 1);
+    assert_eq!(k_gauntlet.cards[0].item_id, kanji_target.id);
+    assert_eq!(k_gauntlet.cards[0].angle, RecallAngle::MeaningToReading);
 
     // Per-tier timing calibration: N1 kanji gets 1.4x headroom over N5 kana.
     assert!((AdaptiveProfile::stage_time_multiplier(CurriculumStage::N5Hiragana) - 1.0).abs() < 1e-4);
@@ -2119,6 +2144,7 @@ fn all_wave6_drill_engines_smoke_and_invariants() {
         exam_unlocked_stages: Vec::new(),
         adaptive_profile: profile,
         reminders: Default::default(),
+        preferences: Default::default(),
     };
     let json = snap.export_json().expect("wave 6 backup export");
     let parsed = BackupSnapshot::import_json(&json).expect("wave 6 backup import");
@@ -2477,6 +2503,7 @@ fn year_long_fsrs_adaptive_simulation_and_convergence() {
             exam_records: Vec::new(),
             exam_unlocked_stages: Vec::new(),
             reminders: Default::default(),
+            preferences: Default::default(),
         };
         backup.validate().expect("simulated 365-day backup validates");
         let json = backup.export_json().expect("export JSON");
@@ -2981,4 +3008,326 @@ fn word_of_day_pool_real_corpus_all_levels_and_4h_rotation() {
             }
         }
     }
+}
+
+#[test]
+fn prompt_cues_never_leak_target_across_all_packs() {
+    use kanji_core::{match_prompt_cues, meaning_to_reading_cue, writing_prompt_cues};
+
+    let has_kanji = |s: &str| {
+        s.chars()
+            .any(|c| matches!(c, '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}' | '々'))
+    };
+    let has_jp = |s: &str| {
+        s.chars().any(|c| {
+            matches!(
+                c,
+                '\u{3040}'..='\u{309F}'
+                    | '\u{30A0}'..='\u{30FF}'
+                    | '\u{4E00}'..='\u{9FFF}'
+                    | '\u{3400}'..='\u{4DBF}'
+                    | '々'
+            )
+        })
+    };
+
+    let mut all_items = Vec::new();
+    for lvl in JlptLevel::ALL {
+        let bytes = fs::read(data_dir().join(lvl.pack_filename())).expect("pack exists");
+        let pack = decode_pack(&bytes).expect("pack decodes");
+        all_items.extend(pack.items);
+    }
+    assert!(all_items.len() >= 6000);
+
+    for item in &all_items {
+        let mc = match_prompt_cues(item);
+        assert!(
+            !mc.primary.trim().is_empty(),
+            "empty match primary for {:?} {} ({})",
+            item.kind,
+            item.literal,
+            item.primary_reading()
+        );
+        assert!(
+            !mc.primary.contains(&item.literal),
+            "match primary leaks literal for {:?} {}: primary={:?}",
+            item.kind,
+            item.literal,
+            mc.primary
+        );
+        if let Some(sub) = &mc.secondary {
+            assert!(
+                !sub.contains(&item.literal),
+                "match secondary leaks literal for {:?} {}: sub={:?}",
+                item.kind,
+                item.literal,
+                sub
+            );
+        }
+
+        let is_kana_item = matches!(
+            item.kind,
+            ItemKind::Hiragana | ItemKind::Katakana | ItemKind::KanaDrill
+        ) || (item.kind == ItemKind::Vocab && !has_kanji(&item.literal));
+        if is_kana_item {
+            assert!(
+                !mc.is_japanese_primary,
+                "kana item should use romaji primary: {:?} {} -> {:?}",
+                item.kind,
+                item.literal,
+                mc
+            );
+            assert!(
+                !has_jp(&mc.primary),
+                "kana match primary contains JP script: {:?} {} reading={:?} -> {:?}",
+                item.kind,
+                item.literal,
+                item.primary_reading(),
+                mc
+            );
+            if let Some(sub) = &mc.secondary {
+                assert!(
+                    !has_jp(sub),
+                    "kana match secondary contains JP script: {:?} {} meaning={:?} -> {:?}",
+                    item.kind,
+                    item.literal,
+                    item.primary_meaning(),
+                    mc
+                );
+            }
+        }
+
+        if item.has_writing_track() {
+            let wc = writing_prompt_cues(item);
+            assert!(
+                !wc.primary.trim().is_empty(),
+                "empty writing primary for {:?} {}",
+                item.kind,
+                item.literal
+            );
+            assert!(
+                !wc.primary.contains(&item.literal),
+                "writing primary leaks literal for {:?} {}: {:?}",
+                item.kind,
+                item.literal,
+                wc
+            );
+            if let Some(sub) = &wc.secondary {
+                assert!(
+                    !sub.contains(&item.literal),
+                    "writing secondary leaks literal for {:?} {}: {:?}",
+                    item.kind,
+                    item.literal,
+                    wc
+                );
+            }
+            if matches!(item.kind, ItemKind::Hiragana | ItemKind::Katakana) {
+                assert!(
+                    !has_jp(&wc.primary),
+                    "kana writing primary contains JP script: {:?} {} -> {:?}",
+                    item.kind,
+                    item.literal,
+                    wc
+                );
+                if let Some(sub) = &wc.secondary {
+                    assert!(
+                        !has_jp(sub),
+                        "kana writing secondary contains JP script: {:?} {} -> {:?}",
+                        item.kind,
+                        item.literal,
+                        wc
+                    );
+                }
+            }
+        }
+
+        let mtr = meaning_to_reading_cue(item);
+        if matches!(item.kind, ItemKind::Hiragana | ItemKind::Katakana) {
+            assert!(
+                mtr.is_none(),
+                "single kana must not produce MeaningToReading cue: {:?}",
+                item.literal
+            );
+        } else if let Some(cue) = mtr {
+            assert!(!cue.trim().is_empty());
+            assert!(
+                !has_jp(&cue),
+                "MTR cue contains JP script for {:?} {}: {:?}",
+                item.kind,
+                item.literal,
+                cue
+            );
+            assert!(
+                !cue.contains(&item.literal),
+                "MTR cue leaks literal for {:?} {}: {:?}",
+                item.kind,
+                item.literal,
+                cue
+            );
+        }
+    }
+
+    let find = |stage: CurriculumStage, lit: &str| {
+        all_items
+            .iter()
+            .find(|it| it.stage == stage && it.literal == lit)
+            .unwrap_or_else(|| panic!("missing {stage:?}:{lit}"))
+    };
+
+    let h_a = match_prompt_cues(find(CurriculumStage::N5Hiragana, "あ"));
+    assert_eq!(h_a.primary, "a");
+    assert!(!h_a.is_japanese_primary);
+    let h_wo = match_prompt_cues(find(CurriculumStage::N5Hiragana, "を"));
+    assert_eq!(h_wo.primary, "wo");
+    let k_a = match_prompt_cues(find(CurriculumStage::N5Katakana, "ア"));
+    assert_eq!(k_a.primary, "a");
+    let k_wo = match_prompt_cues(find(CurriculumStage::N5Katakana, "ヲ"));
+    assert_eq!(k_wo.primary, "wo");
+    let k_dash = match_prompt_cues(find(CurriculumStage::N5Katakana, "ー"));
+    assert_eq!(k_dash.primary, "long vowel mark");
+    let k_dak = match_prompt_cues(find(CurriculumStage::N5Katakana, "゛"));
+    assert_eq!(k_dak.primary, "dakuten voicing mark");
+    let k_handak = match_prompt_cues(find(CurriculumStage::N5Katakana, "゜"));
+    assert_eq!(k_handak.primary, "handakuten semi-voicing mark");
+    let d_gakkou = match_prompt_cues(find(CurriculumStage::N5Hiragana, "がっこう"));
+    assert_eq!(d_gakkou.primary, "gakkou");
+    let d_numeri = match_prompt_cues(find(CurriculumStage::N5Hiragana, "ぬめり"));
+    assert_eq!(d_numeri.primary, "numeri");
+    assert_eq!(d_numeri.secondary.as_deref(), Some("Hiragana · confusable pair"));
+    let d_sheets = match_prompt_cues(find(CurriculumStage::N5Katakana, "シーツ"));
+    assert_eq!(d_sheets.primary, "shiitsu");
+    assert_eq!(d_sheets.secondary.as_deref(), Some("sheets"));
+    let d_rest = match_prompt_cues(find(CurriculumStage::N5Katakana, "レストラン"));
+    assert_eq!(d_rest.primary, "resutoran");
+    assert_eq!(d_rest.secondary.as_deref(), Some("restaurant"));
+    let kanji_nichi = match_prompt_cues(find(CurriculumStage::N5Kanji, "日"));
+    assert!(kanji_nichi.is_japanese_primary);
+    assert!(!kanji_nichi.primary.contains('日'));
+    if let Some(sub) = &kanji_nichi.secondary {
+        assert!(!sub.contains('日'));
+    }
+}
+
+#[test]
+fn update_checker_semver_parsing_and_preferences_roundtrip() {
+    use kanji_core::{
+        is_allowed_release_url, is_newer_version, parse_github_release_status, AppPreferences,
+        ReleasePlatform,
+    };
+
+    assert!(is_newer_version("0.1.0", "v0.1.1"));
+    assert!(is_newer_version("0.1.0", "0.2"));
+    assert!(is_newer_version("0.1.0", "1.0.0+build.5"));
+    assert!(is_newer_version("0.2.0-beta.1", "0.2.0"));
+    assert!(!is_newer_version("0.1.1", "v0.1.1"));
+    assert!(!is_newer_version("0.2.0", "v0.1.9"));
+    assert!(!is_newer_version("0.1.0", "0.1.0-alpha.1"));
+    assert!(!is_newer_version("0.1.0", "invalid"));
+    assert!(is_allowed_release_url(
+        "https://github.com/aanunthe/benkyou/releases/tag/v0.1.1"
+    ));
+    assert!(!is_allowed_release_url("https://evil.example/benkyou.apk"));
+
+    let valid_json = r#"{
+        "tag_name": "v0.2.0",
+        "draft": false,
+        "prerelease": false,
+        "html_url": "https://github.com/aanunthe/benkyou/releases/tag/v0.2.0",
+        "body": "Faster drills and cleaner widget scaling.",
+        "assets": [
+            {
+                "name": "Benkyou-android.apk",
+                "browser_download_url": "https://github.com/aanunthe/benkyou/releases/download/v0.2.0/Benkyou-android.apk"
+            },
+            {
+                "name": "Benkyou-ios-unsigned.ipa",
+                "browser_download_url": "https://github.com/aanunthe/benkyou/releases/download/v0.2.0/Benkyou-ios-unsigned.ipa"
+            }
+        ]
+    }"#;
+    let android_info = parse_github_release_status(valid_json, "0.1.1", ReleasePlatform::Android)
+        .unwrap()
+        .expect("android update expected");
+    assert_eq!(android_info.version, "0.2.0");
+    assert!(android_info.download_url.ends_with(".apk"));
+
+    let ios_info = parse_github_release_status(valid_json, "0.1.1", ReleasePlatform::Ios)
+        .unwrap()
+        .expect("ios update expected");
+    assert!(ios_info.download_url.ends_with(".ipa"));
+
+    let other_info = parse_github_release_status(valid_json, "0.1.1", ReleasePlatform::Other)
+        .unwrap()
+        .expect("other update expected");
+    assert_eq!(other_info.download_url, other_info.release_url);
+
+    assert!(
+        parse_github_release_status(valid_json, "0.2.0", ReleasePlatform::Android)
+            .unwrap()
+            .is_none()
+    );
+
+    let draft_json = r#"{"tag_name": "v0.9.0", "draft": true, "prerelease": false}"#;
+    assert!(
+        parse_github_release_status(draft_json, "0.1.0", ReleasePlatform::Android)
+            .unwrap()
+            .is_none()
+    );
+    let pre_json = r#"{"tag_name": "v0.9.0", "draft": false, "prerelease": true}"#;
+    assert!(
+        parse_github_release_status(pre_json, "0.1.0", ReleasePlatform::Android)
+            .unwrap()
+            .is_none()
+    );
+
+    let hostile_json = r#"{
+        "tag_name": "v0.3.0",
+        "html_url": "https://evil.example/fake",
+        "assets": [
+            {
+                "name": "Benkyou-android.apk",
+                "browser_download_url": "https://evil.example/Benkyou-android.apk"
+            }
+        ]
+    }"#;
+    let safe_info = parse_github_release_status(hostile_json, "0.1.0", ReleasePlatform::Android)
+        .unwrap()
+        .expect("safe fallback update expected");
+    assert_eq!(
+        safe_info.release_url,
+        "https://github.com/aanunthe/benkyou/releases/latest"
+    );
+    assert_eq!(safe_info.download_url, safe_info.release_url);
+
+    // In-memory and SQLite round-trip + backward-compatible backup import when `preferences` is absent.
+    use kanji_core::{BackupSnapshot, InMemoryUserStore, UserStore};
+    let custom_prefs = AppPreferences {
+        onboarding_completed: true,
+        auto_check_updates: false,
+    };
+    let mut mem_store = InMemoryUserStore::default();
+    assert_eq!(mem_store.load_preferences().unwrap(), AppPreferences::default());
+    mem_store.save_preferences(&custom_prefs).unwrap();
+    let exported = mem_store.export_backup().unwrap().export_json().unwrap();
+
+    #[cfg(feature = "sqlite")]
+    {
+        let mut store = kanji_core::storage::sqlite::SqliteUserStore::open_in_memory().unwrap();
+        assert_eq!(store.load_preferences().unwrap(), AppPreferences::default());
+        store.save_preferences(&custom_prefs).unwrap();
+        assert_eq!(store.load_preferences().unwrap(), custom_prefs);
+
+        let sq_exported = store.export_backup().unwrap().export_json().unwrap();
+        let mut restored_store =
+            kanji_core::storage::sqlite::SqliteUserStore::open_in_memory().unwrap();
+        restored_store
+            .import_backup(&BackupSnapshot::import_json(&sq_exported).unwrap())
+            .unwrap();
+        assert_eq!(restored_store.load_preferences().unwrap(), custom_prefs);
+    }
+
+    let mut legacy_val: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    legacy_val.as_object_mut().unwrap().remove("preferences");
+    let legacy_snap = BackupSnapshot::import_json(&legacy_val.to_string()).unwrap();
+    assert_eq!(legacy_snap.preferences, AppPreferences::default());
 }

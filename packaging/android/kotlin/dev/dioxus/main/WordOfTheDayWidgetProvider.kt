@@ -7,11 +7,15 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.os.Bundle
+import android.util.TypedValue
 import android.widget.RemoteViews
 import org.aanunthe.benkyou.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.min
 
 class WordOfTheDayWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -46,9 +50,19 @@ class WordOfTheDayWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         for (widgetId in appWidgetIds) {
-            updateWidget(context, appWidgetManager, widgetId)
+            updateWidget(context, appWidgetManager, widgetId, null)
         }
         scheduleNextRotation(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateWidget(context, appWidgetManager, appWidgetId, newOptions)
     }
 
     companion object {
@@ -95,14 +109,26 @@ class WordOfTheDayWidgetProvider : AppWidgetProvider() {
                 ComponentName(context, WordOfTheDayWidgetProvider::class.java),
             )
             for (id in ids) {
-                updateWidget(context, manager, id)
+                updateWidget(context, manager, id, null)
             }
+        }
+
+        private fun visualUnits(text: String): Float {
+            var units = 0f
+            var i = 0
+            while (i < text.length) {
+                val cp = text.codePointAt(i)
+                i += Character.charCount(cp)
+                units += if (cp >= 0x2E80) 1.0f else 0.56f
+            }
+            return units.coerceAtLeast(1f)
         }
 
         private fun updateWidget(
             context: Context,
             manager: AppWidgetManager,
             widgetId: Int,
+            optionsOverride: Bundle?,
         ) {
             val entry = currentWord(context)
             val level = entry.optString("level", "N5")
@@ -110,13 +136,92 @@ class WordOfTheDayWidgetProvider : AppWidgetProvider() {
             val kana = entry.optString("kana", "べんきょう")
             val romaji = entry.optString("romaji", "benkyou")
             val english = entry.optString("english", "study")
+            val readingLine = "$kana · $romaji"
             val itemId = entry.optInt("item_id", -1)
 
+            val options = optionsOverride ?: manager.getAppWidgetOptions(widgetId)
+            val isLandscape =
+                context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+            val maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
+            val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+            val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+
+            val widthDp = if (isLandscape) {
+                if (maxW > 0) maxW.toFloat() else 220f
+            } else {
+                if (minW > 0) minW.toFloat() else 180f
+            }
+            val heightDp = if (isLandscape) {
+                if (minH > 0) minH.toFloat() else 120f
+            } else {
+                if (maxH > 0) maxH.toFloat() else 140f
+            }
+
+            val padDp = (min(widthDp, heightDp) * 0.085f).coerceIn(10f, 24f)
+            val padPx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                padDp,
+                context.resources.displayMetrics,
+            ).toInt()
+            val innerW = (widthDp - 2f * padDp).coerceAtLeast(80f)
+            val innerH = (heightDp - 2f * padDp).coerceAtLeast(56f)
+            val fontScale = context.resources.configuration.fontScale.coerceIn(0.85f, 1.4f)
+
+            val headerSp = (min(innerW * 0.055f, innerH * 0.085f) / fontScale).coerceIn(10f, 17f)
+            val btnSp = (headerSp * 1.35f).coerceIn(13f, 22f)
+            val wordCodePoints = word.codePointCount(0, word.length).coerceAtLeast(1)
+
+            var wordSp = min(
+                innerH * 0.36f,
+                innerW / (wordCodePoints * 1.08f),
+            ).coerceIn(18f, 68f)
+
+            val readingMaxLines = if (innerH >= 130f) 2 else 1
+            val readingUnits = visualUnits(readingLine)
+            var readingSp = min(
+                innerH * 0.145f,
+                (innerW * readingMaxLines * 0.96f) / readingUnits,
+            ).coerceIn(11f, 26f)
+
+            val meaningMaxLines = when {
+                innerH >= 170f -> 3
+                innerH >= 90f -> 2
+                else -> 1
+            }
+            val meaningUnits = visualUnits(english)
+            var meaningSp = min(
+                innerH * 0.155f,
+                (innerW * meaningMaxLines * 0.94f) / meaningUnits,
+            ).coerceIn(11f, 28f)
+
+            // Account for user fontScale and header height so text fills the tile without clipping.
+            val headerEstDp = (btnSp * fontScale * 1.25f).coerceAtLeast(28f)
+            val availBodyDp = (innerH - headerEstDp).coerceAtLeast(36f)
+            val bodyEstDp = (wordSp * 1.15f + readingSp * 1.22f + meaningSp * 1.25f) * fontScale
+            val maxBodyDp = innerH * 0.94f - headerEstDp
+            val budgetDp = min(availBodyDp, maxBodyDp).coerceAtLeast(32f)
+            if (bodyEstDp > budgetDp) {
+                val factor = (budgetDp / bodyEstDp).coerceIn(0.45f, 1.0f)
+                wordSp = (wordSp * factor).coerceAtLeast(15f)
+                readingSp = (readingSp * factor).coerceAtLeast(10f)
+                meaningSp = (meaningSp * factor).coerceAtLeast(10f)
+            }
+
             val views = RemoteViews(context.packageName, R.layout.widget_word_of_day)
+            views.setViewPadding(R.id.wotd_root, padPx, padPx, padPx, padPx)
             views.setTextViewText(R.id.wotd_header, "BENKYOU · $level")
             views.setTextViewText(R.id.wotd_word, word)
-            views.setTextViewText(R.id.wotd_reading, "$kana · $romaji")
+            views.setTextViewText(R.id.wotd_reading, readingLine)
             views.setTextViewText(R.id.wotd_meaning, english)
+
+            views.setTextViewTextSize(R.id.wotd_header, TypedValue.COMPLEX_UNIT_SP, headerSp)
+            views.setTextViewTextSize(R.id.wotd_next_btn, TypedValue.COMPLEX_UNIT_SP, btnSp)
+            views.setTextViewTextSize(R.id.wotd_word, TypedValue.COMPLEX_UNIT_SP, wordSp)
+            views.setTextViewTextSize(R.id.wotd_reading, TypedValue.COMPLEX_UNIT_SP, readingSp)
+            views.setTextViewTextSize(R.id.wotd_meaning, TypedValue.COMPLEX_UNIT_SP, meaningSp)
+            views.setInt(R.id.wotd_reading, "setMaxLines", readingMaxLines)
+            views.setInt(R.id.wotd_meaning, "setMaxLines", meaningMaxLines)
 
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

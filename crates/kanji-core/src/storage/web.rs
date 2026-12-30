@@ -6,6 +6,7 @@ use crate::planner::CertificationPlan;
 use crate::reminders::ReminderSettings;
 use crate::srs::{CardProgress, ProgressSnapshot, ReviewLogEntry};
 use crate::storage::{InMemoryUserStore, StorageError, UserStore};
+use crate::update::AppPreferences;
 use chrono::Utc;
 
 const STORAGE_KEY: &str = "benkyou_user_state_v1";
@@ -46,6 +47,7 @@ impl WebUserStore {
             exam_unlocked_stages: unlocked,
             adaptive_profile: self.inner.load_adaptive_profile()?,
             reminders: self.inner.load_reminders()?,
+            preferences: self.inner.load_preferences()?,
         };
         let raw = serde_json::to_string(&backup)?;
         write_local_storage(STORAGE_KEY, &raw)
@@ -102,6 +104,15 @@ impl UserStore for WebUserStore {
 
     fn save_reminders(&mut self, settings: &ReminderSettings) -> Result<(), StorageError> {
         self.inner.save_reminders(settings)?;
+        self.persist()
+    }
+
+    fn load_preferences(&self) -> Result<AppPreferences, StorageError> {
+        self.inner.load_preferences()
+    }
+
+    fn save_preferences(&mut self, prefs: &AppPreferences) -> Result<(), StorageError> {
+        self.inner.save_preferences(prefs)?;
         self.persist()
     }
 
