@@ -199,14 +199,3 @@ pub fn parse_github_release_status(
         release_notes,
     }))
 }
-
-/// Convenience wrapper returning `Some(UpdateInfo)` only when a valid newer release exists.
-pub fn parse_github_release_json(
-    raw_json: &str,
-    current_version: &str,
-    platform: ReleasePlatform,
-) -> Option<UpdateInfo> {
-    parse_github_release_status(raw_json, current_version, platform)
-        .ok()
-        .flatten()
-}

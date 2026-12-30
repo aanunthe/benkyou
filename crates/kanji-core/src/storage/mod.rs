@@ -5,14 +5,12 @@ pub mod web;
 
 use crate::adaptive::AdaptiveProfile;
 use crate::backup::BackupSnapshot;
-use crate::exam::ExamAttemptRecord;
-use crate::model::{CurriculumStage, ThemeMode};
 use crate::planner::CertificationPlan;
 use crate::reminders::ReminderSettings;
 use crate::srs::{CardKey, CardProgress, ProgressSnapshot, ReviewLogEntry};
 use crate::update::AppPreferences;
 use chrono::Utc;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -35,9 +33,6 @@ pub trait UserStore {
     fn load_preferences(&self) -> Result<AppPreferences, StorageError>;
     fn save_preferences(&mut self, prefs: &AppPreferences) -> Result<(), StorageError>;
 
-    fn load_theme(&self) -> Result<ThemeMode, StorageError>;
-    fn save_theme(&mut self, theme: ThemeMode) -> Result<(), StorageError>;
-
     fn load_adaptive_profile(&self) -> Result<AdaptiveProfile, StorageError>;
     fn save_adaptive_profile(&mut self, profile: &AdaptiveProfile) -> Result<(), StorageError>;
 
@@ -48,29 +43,28 @@ pub trait UserStore {
     fn append_review_log(&mut self, entry: &ReviewLogEntry) -> Result<(), StorageError>;
     fn load_review_logs(&self, limit: usize) -> Result<Vec<ReviewLogEntry>, StorageError>;
 
-    fn record_exam_attempt(
+    /// Atomically persists card state, review log, and adaptive profile in one commit/write.
+    fn record_review(
         &mut self,
-        record: &ExamAttemptRecord,
-        unlocked_stage: Option<CurriculumStage>,
-    ) -> Result<(), StorageError>;
-    fn load_exam_records(&self) -> Result<Vec<ExamAttemptRecord>, StorageError>;
+        card: &CardProgress,
+        log: &ReviewLogEntry,
+        profile: &AdaptiveProfile,
+    ) -> Result<(), StorageError> {
+        self.upsert_card(card)?;
+        self.append_review_log(log)?;
+        self.save_adaptive_profile(profile)
+    }
 
     fn export_backup(&self) -> Result<BackupSnapshot, StorageError> {
         let snapshot = self.load_snapshot()?;
         let mut cards: Vec<CardProgress> = snapshot.cards.into_values().collect();
         cards.sort_by_key(|c| c.key);
-        let mut unlocked: Vec<CurriculumStage> =
-            snapshot.exam_unlocked_stages.into_iter().collect();
-        unlocked.sort();
         Ok(BackupSnapshot {
             schema_version: crate::backup::BACKUP_SCHEMA_VERSION,
             exported_at: Utc::now(),
             plan: self.load_plan()?,
-            theme: self.load_theme()?,
             cards,
             review_logs: self.load_review_logs(50_000)?,
-            exam_records: self.load_exam_records()?,
-            exam_unlocked_stages: unlocked,
             adaptive_profile: self.load_adaptive_profile()?,
             reminders: self.load_reminders()?,
             preferences: self.load_preferences()?,
@@ -80,18 +74,51 @@ pub trait UserStore {
     fn import_backup(&mut self, backup: &BackupSnapshot) -> Result<(), StorageError>;
 }
 
+/// Parses raw browser storage JSON; if corrupt or incompatible, returns the raw payload
+/// to copy into a rescue key plus a user-visible warning so the next write cannot erase it.
+pub fn load_web_snapshot_or_rescue(
+    raw: Option<&str>,
+) -> (InMemoryUserStore, Option<String>, Option<String>) {
+    let mut inner = InMemoryUserStore::default();
+    let Some(text) = raw else {
+        return (inner, None, None);
+    };
+    if text.trim().is_empty() {
+        return (inner, None, None);
+    }
+    match BackupSnapshot::import_json(text) {
+        Ok(snap) => {
+            if let Err(err) = inner.import_backup(&snap) {
+                (
+                    InMemoryUserStore::default(),
+                    Some(text.to_string()),
+                    Some(format!(
+                        "Could not restore saved browser data ({err}). Previous data was kept under a rescue backup key."
+                    )),
+                )
+            } else {
+                (inner, None, None)
+            }
+        }
+        Err(err) => (
+            inner,
+            Some(text.to_string()),
+            Some(format!(
+                "Saved browser data could not be read ({err}). Previous data was preserved in a rescue backup key instead of being overwritten."
+            )),
+        ),
+    }
+}
+
 /// Pure in-memory store useful for unit tests and ephemeral preview sessions.
 #[derive(Debug, Default, Clone)]
 pub struct InMemoryUserStore {
     plan: Option<CertificationPlan>,
     reminders: ReminderSettings,
     preferences: AppPreferences,
-    theme: ThemeMode,
     adaptive_profile: AdaptiveProfile,
     cards: HashMap<CardKey, CardProgress>,
     review_logs: Vec<ReviewLogEntry>,
-    exam_records: Vec<ExamAttemptRecord>,
-    exam_unlocked_stages: HashSet<CurriculumStage>,
 }
 
 impl UserStore for InMemoryUserStore {
@@ -127,15 +154,6 @@ impl UserStore for InMemoryUserStore {
         Ok(())
     }
 
-    fn load_theme(&self) -> Result<ThemeMode, StorageError> {
-        Ok(self.theme)
-    }
-
-    fn save_theme(&mut self, theme: ThemeMode) -> Result<(), StorageError> {
-        self.theme = theme;
-        Ok(())
-    }
-
     fn load_adaptive_profile(&self) -> Result<AdaptiveProfile, StorageError> {
         Ok(self.adaptive_profile.clone())
     }
@@ -148,7 +166,6 @@ impl UserStore for InMemoryUserStore {
     fn load_snapshot(&self) -> Result<ProgressSnapshot, StorageError> {
         Ok(ProgressSnapshot {
             cards: self.cards.clone(),
-            exam_unlocked_stages: self.exam_unlocked_stages.clone(),
         })
     }
 
@@ -175,32 +192,13 @@ impl UserStore for InMemoryUserStore {
         Ok(self.review_logs[start..].to_vec())
     }
 
-    fn record_exam_attempt(
-        &mut self,
-        record: &ExamAttemptRecord,
-        unlocked_stage: Option<CurriculumStage>,
-    ) -> Result<(), StorageError> {
-        self.exam_records.push(record.clone());
-        if let Some(stage) = unlocked_stage {
-            self.exam_unlocked_stages.insert(stage);
-        }
-        Ok(())
-    }
-
-    fn load_exam_records(&self) -> Result<Vec<ExamAttemptRecord>, StorageError> {
-        Ok(self.exam_records.clone())
-    }
-
     fn import_backup(&mut self, backup: &BackupSnapshot) -> Result<(), StorageError> {
         self.plan = backup.plan.clone();
         self.reminders = backup.reminders.clone();
         self.preferences = backup.preferences.clone();
-        self.theme = backup.theme;
         self.adaptive_profile = backup.adaptive_profile.clone();
         self.cards = backup.cards.iter().cloned().map(|c| (c.key, c)).collect();
         self.review_logs = backup.review_logs.clone();
-        self.exam_records = backup.exam_records.clone();
-        self.exam_unlocked_stages = backup.exam_unlocked_stages.iter().copied().collect();
         Ok(())
     }
 }

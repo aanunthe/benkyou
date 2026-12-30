@@ -484,26 +484,3 @@ impl LevelPack {
         self.items.iter().find(|it| it.id == id)
     }
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum ThemeMode {
-    WashiLight,
-    #[default]
-    SumiDark,
-}
-
-impl ThemeMode {
-    pub fn attr(self) -> &'static str {
-        match self {
-            ThemeMode::WashiLight => "light",
-            ThemeMode::SumiDark => "dark",
-        }
-    }
-
-    pub fn toggle(self) -> Self {
-        match self {
-            ThemeMode::WashiLight => ThemeMode::SumiDark,
-            ThemeMode::SumiDark => ThemeMode::WashiLight,
-        }
-    }
-}

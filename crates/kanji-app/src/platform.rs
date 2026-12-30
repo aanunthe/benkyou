@@ -57,12 +57,6 @@ pub static MANIFEST_WEB_ASSET: Asset = asset!(
     "/assets/pwa/manifest.webmanifest",
     AssetOptions::builder().with_hash_suffix(false)
 );
-#[cfg(target_arch = "wasm32")]
-#[allow(dead_code)]
-pub static SW_JS_ASSET: Asset = asset!(
-    "/assets/pwa/sw.js",
-    AssetOptions::builder().with_hash_suffix(false)
-);
 
 #[cfg(target_arch = "wasm32")]
 pub fn pack_asset(level: JlptLevel) -> &'static Asset {
@@ -122,26 +116,35 @@ pub async fn load_level_pack(level: JlptLevel) -> Result<LevelPack, String> {
 }
 
 /// Initializes the appropriate offline persistent store for the current target platform.
-pub fn open_user_store() -> Box<dyn UserStore> {
+/// Returns an optional user-facing warning if disk/browser storage failed or was rescued.
+pub fn open_user_store() -> (Box<dyn UserStore>, Option<String>) {
     #[cfg(target_arch = "wasm32")]
     {
-        Box::new(WebUserStore::load_or_create())
+        let (store, warning) = WebUserStore::load_or_create_with_warning();
+        (Box::new(store), warning)
     }
     #[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile")))]
     {
-        if let Some(path) = app_data_db_path() {
-            if let Ok(store) = SqliteUserStore::open(path) {
-                return Box::new(store);
-            }
-        }
-        Box::new(
-            SqliteUserStore::open_in_memory()
-                .expect("in-memory SQLite fallback must initialize"),
+        let err_detail = match app_data_db_path() {
+            Some(path) => match SqliteUserStore::open(&path) {
+                Ok(store) => return (Box::new(store), None),
+                Err(e) => e.to_string(),
+            },
+            None => "could not resolve app data directory".to_string(),
+        };
+        (
+            Box::new(
+                SqliteUserStore::open_in_memory()
+                    .expect("in-memory SQLite fallback must initialize"),
+            ),
+            Some(format!(
+                "Storage unavailable ({err_detail}) — progress will not be saved after closing Benkyou."
+            )),
         )
     }
     #[cfg(all(not(target_arch = "wasm32"), not(any(feature = "desktop", feature = "mobile"))))]
     {
-        Box::new(kanji_core::InMemoryUserStore::default())
+        (Box::new(kanji_core::InMemoryUserStore::default()), None)
     }
 }
 
@@ -540,6 +543,43 @@ fn consume_android_update_result() -> Option<String> {
 pub async fn fetch_latest_release_json() -> Option<String> {
     #[cfg(target_os = "android")]
     {
+        // Ensure JS bridge listeners exist even if startup use_future runs before use_effect.
+        let _ = document::eval(
+            r#"
+if (!window.__benkyouWaitForUpdate) {
+  window.__benkyouUpdateReady = false;
+  window.__benkyouUpdateWaiter = null;
+  window.__benkyouDispatchUpdate = () => {
+    if (window.__benkyouUpdateWaiter) {
+      const w = window.__benkyouUpdateWaiter;
+      window.__benkyouUpdateWaiter = null;
+      w(true);
+    } else {
+      window.__benkyouUpdateReady = true;
+    }
+  };
+  window.__benkyouWaitForUpdate = () => new Promise((resolve) => {
+    if (window.__benkyouUpdateReady) {
+      window.__benkyouUpdateReady = false;
+      resolve(true);
+      return;
+    }
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      window.__benkyouUpdateWaiter = null;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), 8000);
+    window.__benkyouUpdateWaiter = () => finish(true);
+  });
+}
+return true;
+"#,
+        )
+        .await;
         trigger_android_update_check();
         let _ = document::eval(
             "return window.__benkyouWaitForUpdate ? await window.__benkyouWaitForUpdate() : false;",

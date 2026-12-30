@@ -73,33 +73,44 @@ class MainActivity : WryActivity() {
     ) { result ->
         val uri = result.data?.data
         if (result.resultCode == Activity.RESULT_OK && uri != null) {
-            try {
-                val maxBytes = 8 * 1024 * 1024
-                val input = contentResolver.openInputStream(uri)
-                if (input == null) {
-                    Toast.makeText(this, "Could not read backup file.", Toast.LENGTH_SHORT).show()
-                    return@registerForActivityResult
-                }
-                val bytes = input.use { stream ->
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(8192)
-                    var total = 0
-                    while (true) {
-                        val n = stream.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > maxBytes) {
-                            Toast.makeText(this, "Backup file is too large.", Toast.LENGTH_SHORT).show()
-                            return@registerForActivityResult
+            val worker = Thread {
+                try {
+                    val maxBytes = 8 * 1024 * 1024
+                    val input = contentResolver.openInputStream(uri)
+                    if (input == null) {
+                        runOnUiThread {
+                            Toast.makeText(this, "Could not read backup file.", Toast.LENGTH_SHORT).show()
                         }
-                        out.write(buf, 0, n)
+                        return@Thread
                     }
-                    out.toByteArray()
+                    val bytes = input.use { stream ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val n = stream.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxBytes) {
+                                runOnUiThread {
+                                    Toast.makeText(this, "Backup file is too large.", Toast.LENGTH_SHORT).show()
+                                }
+                                return@Thread
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    }
+                    pendingImportJson.set(String(bytes, Charsets.UTF_8))
+                    notifyNativeActionReady()
+                } catch (_: Exception) {
+                    runOnUiThread {
+                        Toast.makeText(this, "Could not read backup file.", Toast.LENGTH_SHORT).show()
+                    }
                 }
-                pendingImportJson.set(String(bytes, Charsets.UTF_8))
-            } catch (_: Exception) {
-                Toast.makeText(this, "Could not read backup file.", Toast.LENGTH_SHORT).show()
             }
+            worker.isDaemon = true
+            worker.start()
         }
     }
 
@@ -121,12 +132,22 @@ class MainActivity : WryActivity() {
         captureWidgetIntent(intent)
     }
 
+    private fun notifyNativeActionReady() {
+        runOnUiThread {
+            activeWebView?.evaluateJavascript(
+                "window.__benkyouDispatchNative && window.__benkyouDispatchNative();",
+                null,
+            )
+        }
+    }
+
     private fun captureWidgetIntent(incoming: Intent?) {
         if (incoming != null && incoming.hasExtra(WordOfTheDayWidgetProvider.EXTRA_OPEN_ITEM_ID)) {
             val id = incoming.getIntExtra(WordOfTheDayWidgetProvider.EXTRA_OPEN_ITEM_ID, -1)
             incoming.removeExtra(WordOfTheDayWidgetProvider.EXTRA_OPEN_ITEM_ID)
             if (id >= 0) {
                 pendingOpenItemId.set(id)
+                notifyNativeActionReady()
             }
         }
     }

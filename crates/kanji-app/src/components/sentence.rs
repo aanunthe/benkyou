@@ -14,6 +14,11 @@ pub struct ContextualSentenceViewProps {
 #[component]
 pub fn ContextualSentenceView(props: ContextualSentenceViewProps) -> Element {
     let mut selected_idx = use_signal(|| Option::<usize>::None);
+    let sent_id = props.sentence.id;
+    use_effect(use_reactive!(|(sent_id,)| {
+        let _ = sent_id;
+        selected_idx.set(None);
+    }));
     let tokens = &props.sentence.tokens;
 
     let selected_tok = selected_idx

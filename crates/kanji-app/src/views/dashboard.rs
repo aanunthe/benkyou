@@ -32,24 +32,36 @@ fn launch_session(mut state: AppState, session: DailySessionPlan, fallback_level
 #[component]
 pub fn DashboardView(mut state: AppState) -> Element {
     let mut wotd_offset = use_signal(|| 0usize);
-    let manifest_opt = state.manifest.read().clone();
-    let snapshot = state.snapshot.read().clone();
-    let adaptive = state.adaptive.read().clone();
 
-    let Some(manifest) = manifest_opt else {
+    // Recompute full-corpus summaries & pools only when manifest, progress, or adaptive state changes.
+    let cached = use_memo(move || {
+        let manifest = state.manifest.read().clone()?;
+        let snapshot = state.snapshot.read();
+        let adaptive = state.adaptive.read();
+        let now = Utc::now();
+        let session_plan = build_adaptive_session(&manifest, &snapshot, &adaptive, now, 40);
+        let intensive_plan = build_intensive_drill(&manifest, &snapshot, &adaptive, now, 30);
+        let gauntlet_plan = build_weak_spot_gauntlet(&manifest, &snapshot, &adaptive, 24);
+        let level_rows = summarize_all_levels(&manifest, &snapshot, now);
+        let wotd_pool = build_word_of_day_pool(&manifest, &snapshot, now, 240);
+        Some((
+            session_plan,
+            intensive_plan,
+            gauntlet_plan,
+            level_rows,
+            wotd_pool,
+        ))
+    });
+
+    let Some((session_plan, intensive_plan, gauntlet_plan, level_rows, wotd_pool)) =
+        cached.read().clone()
+    else {
         return rsx! {
             section { class: "section",
                 p { class: "body-sm muted", style: "margin: 0;", "Loading curriculum..." }
             }
         };
     };
-
-    let now = Utc::now();
-    let session_plan = build_adaptive_session(&manifest, &snapshot, &adaptive, now, 40);
-    let intensive_plan = build_intensive_drill(&manifest, &snapshot, &adaptive, now, 30);
-    let gauntlet_plan = build_weak_spot_gauntlet(&manifest, &snapshot, &adaptive, 24);
-
-    let level_rows = summarize_all_levels(&manifest, &snapshot, now);
 
     // Always progress strictly from N5 upward; never allow skipping stages.
     let level_summary = level_rows
@@ -93,20 +105,22 @@ pub fn DashboardView(mut state: AppState) -> Element {
     let retained_total: usize = level_rows.iter().map(|ls| ls.retained_count).sum();
     let in_progress_total: usize = level_rows.iter().map(|ls| ls.learning_count).sum();
 
-    let wotd_pool = build_word_of_day_pool(&manifest, &snapshot, now, 240);
-    let wotd_entry = pick_word_for_time(&wotd_pool.words, now, *wotd_offset.read()).cloned();
-    let wotd_learned = wotd_entry.as_ref().is_some_and(|w| {
-        let id = ItemId::new(w.item_id);
-        let track = if w.is_vocab {
-            SkillTrack::ContextReading
-        } else {
-            SkillTrack::Writing
-        };
-        snapshot.cards.contains_key(&CardKey::new(id, track))
-            || snapshot
-                .cards
-                .contains_key(&CardKey::new(id, SkillTrack::ContextReading))
-    });
+    let wotd_entry = pick_word_for_time(&wotd_pool.words, Utc::now(), *wotd_offset.read()).cloned();
+    let wotd_learned = {
+        let snapshot = state.snapshot.read();
+        wotd_entry.as_ref().is_some_and(|w| {
+            let id = ItemId::new(w.item_id);
+            let track = if w.is_vocab {
+                SkillTrack::ContextReading
+            } else {
+                SkillTrack::Writing
+            };
+            snapshot.cards.contains_key(&CardKey::new(id, track))
+                || snapshot
+                    .cards
+                    .contains_key(&CardKey::new(id, SkillTrack::ContextReading))
+        })
+    };
 
     rsx! {
         div { class: "dash-grid",

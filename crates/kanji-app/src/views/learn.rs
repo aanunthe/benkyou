@@ -47,10 +47,8 @@ fn advance_from_learn(
                 }
             }
         } else {
-            state.active_session.set(None);
-            state.replace_route(AppRoute::Practice {
-                single_item: Some((item.id, item.primary_track())),
-            });
+            state.session_index.set(next_idx);
+            state.replace_route(AppRoute::Practice { single_item: None });
         }
     } else {
         state.replace_route(AppRoute::Practice {

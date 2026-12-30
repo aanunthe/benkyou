@@ -1,50 +1,40 @@
 use crate::adaptive::AdaptiveProfile;
 use crate::backup::{BackupSnapshot, BACKUP_SCHEMA_VERSION};
-use crate::exam::ExamAttemptRecord;
-use crate::model::{CurriculumStage, ThemeMode};
 use crate::planner::CertificationPlan;
 use crate::reminders::ReminderSettings;
 use crate::srs::{CardProgress, ProgressSnapshot, ReviewLogEntry};
-use crate::storage::{InMemoryUserStore, StorageError, UserStore};
+use crate::storage::{load_web_snapshot_or_rescue, InMemoryUserStore, StorageError, UserStore};
 use crate::update::AppPreferences;
 use chrono::Utc;
 
 const STORAGE_KEY: &str = "benkyou_user_state_v1";
+const RESCUE_KEY: &str = "benkyou_user_state_corrupt_backup";
 
-/// Offline browser/PWA store backed by `localStorage` for immediate synchronous persistence
-/// alongside a mirrored in-memory state cache. Kept compact (< 1.5 MB even after years of logs).
+/// Offline browser/PWA store backed by `localStorage` with a mirrored in-memory cache.
 pub struct WebUserStore {
     inner: InMemoryUserStore,
 }
 
 impl WebUserStore {
-    pub fn load_or_create() -> Self {
-        let mut inner = InMemoryUserStore::default();
-        if let Some(raw) = read_local_storage(STORAGE_KEY) {
-            if let Ok(snap) = BackupSnapshot::import_json(&raw) {
-                let _ = inner.import_backup(&snap);
-            }
+    pub fn load_or_create_with_warning() -> (Self, Option<String>) {
+        let raw = read_local_storage(STORAGE_KEY);
+        let (inner, rescue_raw, warning) = load_web_snapshot_or_rescue(raw.as_deref());
+        if let Some(corrupt) = rescue_raw {
+            let _ = write_local_storage(RESCUE_KEY, &corrupt);
         }
-        Self { inner }
+        (Self { inner }, warning)
     }
 
     fn persist(&self) -> Result<(), StorageError> {
-        // Cap stored review logs in browser storage to the most recent 10,000 entries to stay well under quota.
         let snapshot = self.inner.load_snapshot()?;
         let mut cards: Vec<CardProgress> = snapshot.cards.into_values().collect();
         cards.sort_by_key(|c| c.key);
-        let mut unlocked: Vec<CurriculumStage> =
-            snapshot.exam_unlocked_stages.into_iter().collect();
-        unlocked.sort();
         let backup = BackupSnapshot {
             schema_version: BACKUP_SCHEMA_VERSION,
             exported_at: Utc::now(),
             plan: self.inner.load_plan()?,
-            theme: self.inner.load_theme()?,
             cards,
             review_logs: self.inner.load_review_logs(10_000)?,
-            exam_records: self.inner.load_exam_records()?,
-            exam_unlocked_stages: unlocked,
             adaptive_profile: self.inner.load_adaptive_profile()?,
             reminders: self.inner.load_reminders()?,
             preferences: self.inner.load_preferences()?,
@@ -116,15 +106,6 @@ impl UserStore for WebUserStore {
         self.persist()
     }
 
-    fn load_theme(&self) -> Result<ThemeMode, StorageError> {
-        self.inner.load_theme()
-    }
-
-    fn save_theme(&mut self, theme: ThemeMode) -> Result<(), StorageError> {
-        self.inner.save_theme(theme)?;
-        self.persist()
-    }
-
     fn load_adaptive_profile(&self) -> Result<AdaptiveProfile, StorageError> {
         self.inner.load_adaptive_profile()
     }
@@ -153,21 +134,20 @@ impl UserStore for WebUserStore {
         self.persist()
     }
 
-    fn load_review_logs(&self, limit: usize) -> Result<Vec<ReviewLogEntry>, StorageError> {
-        self.inner.load_review_logs(limit)
-    }
-
-    fn record_exam_attempt(
+    fn record_review(
         &mut self,
-        record: &ExamAttemptRecord,
-        unlocked_stage: Option<CurriculumStage>,
+        card: &CardProgress,
+        log: &ReviewLogEntry,
+        profile: &AdaptiveProfile,
     ) -> Result<(), StorageError> {
-        self.inner.record_exam_attempt(record, unlocked_stage)?;
+        self.inner.upsert_card(card)?;
+        self.inner.append_review_log(log)?;
+        self.inner.save_adaptive_profile(profile)?;
         self.persist()
     }
 
-    fn load_exam_records(&self) -> Result<Vec<ExamAttemptRecord>, StorageError> {
-        self.inner.load_exam_records()
+    fn load_review_logs(&self, limit: usize) -> Result<Vec<ReviewLogEntry>, StorageError> {
+        self.inner.load_review_logs(limit)
     }
 
     fn import_backup(&mut self, backup: &BackupSnapshot) -> Result<(), StorageError> {

@@ -1,23 +1,19 @@
 use crate::state::AppState;
 use chrono::Utc;
 use dioxus::prelude::*;
-use kanji_core::{build_reading_drill, summarize_level, JlptLevel};
+use kanji_core::{active_unlocked_level, build_reading_drill, JlptLevel};
 
 #[component]
 pub fn ReadingView(mut state: AppState) -> Element {
-    let manifest_opt = state.manifest.read().clone();
-    let snapshot = state.snapshot.read().clone();
     let now = Utc::now();
-
-    let max_level = if let Some(ref manifest) = manifest_opt {
-        JlptLevel::ALL
-            .into_iter()
-            .filter(|&lvl| summarize_level(manifest, &snapshot, lvl, now).is_unlocked)
-            .max()
-            .unwrap_or(JlptLevel::N5)
-    } else {
-        JlptLevel::N5
-    };
+    let max_level_memo = use_memo(move || {
+        let Some(manifest) = state.manifest.read().clone() else {
+            return JlptLevel::N5;
+        };
+        let snapshot = state.snapshot.read().clone();
+        active_unlocked_level(&manifest, &snapshot, Utc::now())
+    });
+    let max_level = *max_level_memo.read();
 
     let mut set_seed = use_signal(|| now.timestamp_millis() as u64);
     let mut prompts = use_signal(|| build_reading_drill(max_level, *set_seed.read(), 5));

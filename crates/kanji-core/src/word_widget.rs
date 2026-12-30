@@ -92,7 +92,10 @@ pub fn build_word_of_day_pool(
         vocab
     };
 
-    words.sort_by_key(|w| splitmix64((w.item_id as u64) ^ ((active_level as u64) << 32)));
+    words.sort_by_key(|w| {
+        let mut s = (w.item_id as u64) ^ ((active_level as u64) << 32);
+        crate::splitmix64(&mut s)
+    });
     if max_words > 0 && words.len() > max_words {
         words.truncate(max_words);
     }
@@ -169,11 +172,4 @@ fn concise_english(raw: &str) -> String {
         out.push(ch);
     }
     out.trim_end().to_string() + "…"
-}
-
-fn splitmix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^ (x >> 31)
 }

@@ -2,11 +2,25 @@ use crate::state::AppState;
 use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
-    build_adverb_drill_adaptive, build_conjugation_drill_adaptive, build_counter_drill_adaptive,
-    build_idiom_drill_adaptive, build_keigo_drill, build_mimetic_drill_adaptive,
-    build_nuance_drill_adaptive, build_particle_drill_adaptive, build_transitivity_drill,
-    romaji_to_hiragana, summarize_level, JlptLevel,
+    active_unlocked_level, build_adverb_drill_adaptive, build_conjugation_drill_adaptive,
+    build_counter_drill_adaptive, build_idiom_drill_adaptive, build_keigo_drill,
+    build_mimetic_drill_adaptive, build_nuance_drill_adaptive, build_particle_drill_adaptive,
+    build_transitivity_drill, romaji_to_hiragana, CurriculumStage, JlptLevel,
 };
+
+struct ChoiceDrillCard {
+    tag: String,
+    meta: String,
+    cloze_jp: String,
+    cloze_en: String,
+    choices: Vec<String>,
+    correct_index: usize,
+    stage: CurriculumStage,
+    form_code: &'static str,
+    expected_label: String,
+    detail_line: String,
+    note: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DrillMode {
@@ -51,19 +65,15 @@ impl DrillMode {
 
 #[component]
 pub fn ConjugationView(mut state: AppState) -> Element {
-    let manifest_opt = state.manifest.read().clone();
-    let snapshot = state.snapshot.read().clone();
     let now = Utc::now();
-
-    let max_level = if let Some(ref manifest) = manifest_opt {
-        JlptLevel::ALL
-            .into_iter()
-            .filter(|&lvl| summarize_level(manifest, &snapshot, lvl, now).is_unlocked)
-            .max()
-            .unwrap_or(JlptLevel::N5)
-    } else {
-        JlptLevel::N5
-    };
+    let max_level_memo = use_memo(move || {
+        let Some(manifest) = state.manifest.read().clone() else {
+            return JlptLevel::N5;
+        };
+        let snapshot = state.snapshot.read().clone();
+        active_unlocked_level(&manifest, &snapshot, Utc::now())
+    });
+    let max_level = *max_level_memo.read();
 
     let init_weak = state.adaptive.read().conjugation_weakness.clone();
     let mut mode = use_signal(|| DrillMode::Inflections);
@@ -373,96 +383,6 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                 }
             }
         }
-        DrillMode::Transitivity => {
-            let prompt = trans_prompts.read()[cur_idx].clone();
-            let stage_for_choice = prompt.stage;
-            let expected_idx = prompt.expected_index;
-            let opt0 = prompt.options[0].clone();
-            let opt1 = prompt.options[1].clone();
-            let picked_idx = *chosen_opt.read();
-
-            rsx! {
-                div { class: "stack-md",
-                    {top_bar}
-
-                    div { class: "conj-card stack-sm",
-                        div { class: "row-between",
-                            span { class: "conj-form-tag", "自動詞・他動詞" }
-                            span { class: "caption quiet", "{prompt.level} · Transitivity" }
-                        }
-                        div { class: "prompt-center",
-                            div { class: "jp", lang: "ja", style: "font-size: clamp(1.35rem, 3.8vw + 0.6rem, 1.85rem); font-weight: 500; color: var(--ink); line-height: 1.55;",
-                                "{prompt.cloze_jp}"
-                            }
-                            div { class: "body-sm muted", "{prompt.cloze_en}" }
-                        }
-                    }
-
-                    if !is_rev {
-                        div { class: "grammar-choices",
-                            for (opt_i, label) in [opt0, opt1].into_iter().enumerate() {
-                                button {
-                                    r#type: "button",
-                                    class: "grammar-choice-btn jp",
-                                    lang: "ja",
-                                    onclick: move |_| {
-                                        let ok = opt_i == expected_idx;
-                                        let elapsed_ms = (Utc::now() - *card_started_at.read())
-                                            .num_milliseconds()
-                                            .clamp(0, 120_000) as u32;
-                                        state.record_conjugation_attempt(
-                                            stage_for_choice,
-                                            elapsed_ms,
-                                            ok,
-                                            Some("transitivity"),
-                                        );
-                                        if ok {
-                                            let c = *correct_count.read() + 1;
-                                            correct_count.set(c);
-                                        }
-                                        chosen_opt.set(Some(opt_i));
-                                        check_status.set(Some(ok));
-                                        revealed.set(true);
-                                    },
-                                    "{label}"
-                                }
-                            }
-                        }
-                    } else {
-                        if let Some(ok) = *check_status.read() {
-                            div {
-                                class: if ok { "notice ok" } else { "notice error" },
-                                if ok {
-                                    "Correct: {prompt.expected_kanji} ({prompt.expected_kana})"
-                                } else if let Some(pi) = picked_idx {
-                                    "Picked {prompt.options[pi]}. Expected {prompt.expected_kanji} ({prompt.expected_kana})."
-                                } else {
-                                    "Answer: {prompt.expected_kanji} ({prompt.expected_kana})."
-                                }
-                            }
-                        }
-                        div { class: "formation-box",
-                            div { class: "caption muted jp", lang: "ja", "{prompt.pair_summary}" }
-                            div { class: "caption quiet", "{prompt.note}" }
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn btn-primary btn-block",
-                            "data-kbd": "enter",
-                            onclick: move |_| {
-                                let next_i = *idx.read() + 1;
-                                idx.set(next_i);
-                                revealed.set(false);
-                                check_status.set(None);
-                                chosen_opt.set(None);
-                                card_started_at.set(Utc::now());
-                            },
-                            if cur_num >= total_num { "Finish set" } else { "Next" }
-                        }
-                    }
-                }
-            }
-        }
         DrillMode::Keigo => {
             let prompt = keigo_prompts.read()[cur_idx].clone();
             let prompt_for_submit = prompt.clone();
@@ -726,381 +646,113 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                 }
             }
         }
-        DrillMode::Nuances => {
-            let prompt = nuance_prompts.read()[cur_idx].clone();
-            let stage_for_choice = prompt.stage;
-            let expected_idx = prompt.expected_index;
-            let kind_code = prompt.kind.code();
-            let opt0 = prompt.options[0].clone();
-            let opt1 = prompt.options[1].clone();
-            let picked_idx = *chosen_opt.read();
-
-            rsx! {
-                div { class: "stack-md",
-                    {top_bar}
-
-                    div { class: "conj-card stack-sm",
-                        div { class: "row-between",
-                            span { class: "conj-form-tag", "{prompt.kind.label()}" }
-                            span { class: "caption quiet", "{prompt.level} · {prompt.cue}" }
-                        }
-                        div { class: "prompt-center",
-                            div { class: "jp", lang: "ja", style: "font-size: clamp(1.35rem, 3.8vw + 0.6rem, 1.85rem); font-weight: 500; color: var(--ink); line-height: 1.55;",
-                                "{prompt.cloze_jp}"
-                            }
-                            div { class: "body-sm muted", "{prompt.cloze_en}" }
-                        }
-                    }
-
-                    if !is_rev {
-                        div { class: "grammar-choices",
-                            for (opt_i, label) in [opt0, opt1].into_iter().enumerate() {
-                                button {
-                                    r#type: "button",
-                                    class: "grammar-choice-btn jp",
-                                    lang: "ja",
-                                    onclick: move |_| {
-                                        let ok = opt_i == expected_idx;
-                                        let elapsed_ms = (Utc::now() - *card_started_at.read())
-                                            .num_milliseconds()
-                                            .clamp(0, 120_000) as u32;
-                                        state.record_conjugation_attempt(
-                                            stage_for_choice,
-                                            elapsed_ms,
-                                            ok,
-                                            Some(kind_code),
-                                        );
-                                        if ok {
-                                            let c = *correct_count.read() + 1;
-                                            correct_count.set(c);
-                                        }
-                                        chosen_opt.set(Some(opt_i));
-                                        check_status.set(Some(ok));
-                                        revealed.set(true);
-                                    },
-                                    "{label}"
-                                }
-                            }
-                        }
-                    } else {
-                        if let Some(ok) = *check_status.read() {
-                            div {
-                                class: if ok { "notice ok" } else { "notice error" },
-                                if ok {
-                                    "Correct: {prompt.expected}"
-                                } else if let Some(pi) = picked_idx {
-                                    "Picked {prompt.options[pi]}. Expected {prompt.expected}."
-                                } else {
-                                    "Answer: {prompt.expected}."
-                                }
-                            }
-                        }
-                        div { class: "formation-box",
-                            div { class: "caption muted jp", lang: "ja",
-                                "{prompt.expected}  vs  {prompt.distractor}"
-                            }
-                            div { class: "caption quiet", "{prompt.note}" }
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn btn-primary btn-block",
-                            "data-kbd": "enter",
-                            onclick: move |_| {
-                                let next_i = *idx.read() + 1;
-                                idx.set(next_i);
-                                revealed.set(false);
-                                check_status.set(None);
-                                chosen_opt.set(None);
-                                card_started_at.set(Utc::now());
-                            },
-                            if cur_num >= total_num { "Finish set" } else { "Next" }
-                        }
+        DrillMode::Transitivity
+        | DrillMode::Nuances
+        | DrillMode::Mimetics
+        | DrillMode::Idioms
+        | DrillMode::Particles
+        | DrillMode::Adverbs => {
+            let card = match active_mode {
+                DrillMode::Transitivity => {
+                    let p = trans_prompts.read()[cur_idx].clone();
+                    ChoiceDrillCard {
+                        tag: "自動詞・他動詞".into(),
+                        meta: format!("{} · Transitivity", p.level),
+                        cloze_jp: p.cloze_jp,
+                        cloze_en: p.cloze_en,
+                        choices: p.options.to_vec(),
+                        correct_index: p.expected_index,
+                        stage: p.stage,
+                        form_code: "transitivity",
+                        expected_label: format!("{} ({})", p.expected_kanji, p.expected_kana),
+                        detail_line: p.pair_summary,
+                        note: p.note,
                     }
                 }
-            }
-        }
-        DrillMode::Mimetics => {
-            let prompt = mimetic_prompts.read()[cur_idx].clone();
-            let stage_for_choice = prompt.stage;
-            let expected_idx = prompt.correct_index;
-            let kind_code = prompt.kind.code();
-            let choices = prompt.choices.clone();
-            let picked_idx = *chosen_opt.read();
-
-            rsx! {
-                div { class: "stack-md",
-                    {top_bar}
-
-                    div { class: "conj-card stack-sm",
-                        div { class: "row-between",
-                            span { class: "conj-form-tag", "{prompt.kind.label()}" }
-                            span { class: "caption quiet", "{prompt.level} · オノマトペ" }
-                        }
-                        div { class: "prompt-center",
-                            div { class: "jp", lang: "ja", style: "font-size: clamp(1.35rem, 3.8vw + 0.6rem, 1.85rem); font-weight: 500; color: var(--ink); line-height: 1.55;",
-                                "{prompt.cloze_jp}"
-                            }
-                            div { class: "body-sm muted", "{prompt.cloze_en}" }
-                        }
-                    }
-
-                    if !is_rev {
-                        div { class: "grammar-choices",
-                            for (opt_i, label) in choices.into_iter().enumerate() {
-                                button {
-                                    r#type: "button",
-                                    class: "grammar-choice-btn jp",
-                                    lang: "ja",
-                                    onclick: move |_| {
-                                        let ok = opt_i == expected_idx;
-                                        let elapsed_ms = (Utc::now() - *card_started_at.read())
-                                            .num_milliseconds()
-                                            .clamp(0, 120_000) as u32;
-                                        state.record_conjugation_attempt(
-                                            stage_for_choice,
-                                            elapsed_ms,
-                                            ok,
-                                            Some(kind_code),
-                                        );
-                                        if ok {
-                                            let c = *correct_count.read() + 1;
-                                            correct_count.set(c);
-                                        }
-                                        chosen_opt.set(Some(opt_i));
-                                        check_status.set(Some(ok));
-                                        revealed.set(true);
-                                    },
-                                    "{label}"
-                                }
-                            }
-                        }
-                    } else {
-                        if let Some(ok) = *check_status.read() {
-                            div {
-                                class: if ok { "notice ok" } else { "notice error" },
-                                if ok {
-                                    "Correct: {prompt.expected} ({prompt.meaning})"
-                                } else if let Some(pi) = picked_idx {
-                                    "Picked {prompt.choices[pi]}. Expected {prompt.expected} ({prompt.meaning})."
-                                } else {
-                                    "Answer: {prompt.expected} ({prompt.meaning})."
-                                }
-                            }
-                        }
-                        div { class: "formation-box",
-                            div { class: "caption muted jp", lang: "ja",
-                                "{prompt.expected}  {prompt.meaning}"
-                            }
-                            div { class: "caption quiet", "{prompt.note}" }
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn btn-primary btn-block",
-                            "data-kbd": "enter",
-                            onclick: move |_| {
-                                let next_i = *idx.read() + 1;
-                                idx.set(next_i);
-                                revealed.set(false);
-                                check_status.set(None);
-                                chosen_opt.set(None);
-                                card_started_at.set(Utc::now());
-                            },
-                            if cur_num >= total_num { "Finish set" } else { "Next" }
-                        }
+                DrillMode::Nuances => {
+                    let p = nuance_prompts.read()[cur_idx].clone();
+                    ChoiceDrillCard {
+                        tag: p.kind.label().into(),
+                        meta: format!("{} · {}", p.level, p.cue),
+                        cloze_jp: p.cloze_jp.into(),
+                        cloze_en: p.cloze_en.into(),
+                        choices: p.options.to_vec(),
+                        correct_index: p.expected_index,
+                        stage: p.stage,
+                        form_code: p.kind.code(),
+                        expected_label: p.expected.into(),
+                        detail_line: format!("{}  vs  {}", p.expected, p.distractor),
+                        note: p.note.into(),
                     }
                 }
-            }
-        }
-        DrillMode::Idioms => {
-            let prompt = idiom_prompts.read()[cur_idx].clone();
-            let stage_for_choice = prompt.stage;
-            let expected_idx = prompt.correct_index;
-            let kind_code = prompt.kind.code();
-            let choices = prompt.choices.clone();
-            let picked_idx = *chosen_opt.read();
-
-            rsx! {
-                div { class: "stack-md",
-                    {top_bar}
-
-                    div { class: "conj-card stack-sm",
-                        div { class: "row-between",
-                            span { class: "conj-form-tag", "{prompt.kind.label()}" }
-                            span { class: "caption quiet", "{prompt.level} · Idiom" }
-                        }
-                        div { class: "prompt-center",
-                            div { class: "jp", lang: "ja", style: "font-size: clamp(1.35rem, 3.8vw + 0.6rem, 1.85rem); font-weight: 500; color: var(--ink); line-height: 1.55;",
-                                "{prompt.cloze_jp}"
-                            }
-                            div { class: "body-sm muted", "{prompt.cloze_en}" }
-                        }
-                    }
-
-                    if !is_rev {
-                        div { class: "grammar-choices",
-                            for (opt_i, label) in choices.into_iter().enumerate() {
-                                button {
-                                    r#type: "button",
-                                    class: "grammar-choice-btn jp",
-                                    lang: "ja",
-                                    onclick: move |_| {
-                                        let ok = opt_i == expected_idx;
-                                        let elapsed_ms = (Utc::now() - *card_started_at.read())
-                                            .num_milliseconds()
-                                            .clamp(0, 120_000) as u32;
-                                        state.record_conjugation_attempt(
-                                            stage_for_choice,
-                                            elapsed_ms,
-                                            ok,
-                                            Some(kind_code),
-                                        );
-                                        if ok {
-                                            let c = *correct_count.read() + 1;
-                                            correct_count.set(c);
-                                        }
-                                        chosen_opt.set(Some(opt_i));
-                                        check_status.set(Some(ok));
-                                        revealed.set(true);
-                                    },
-                                    "{label}"
-                                }
-                            }
-                        }
-                    } else {
-                        if let Some(ok) = *check_status.read() {
-                            div {
-                                class: if ok { "notice ok" } else { "notice error" },
-                                if ok {
-                                    "Correct: {prompt.expected} ({prompt.reading})"
-                                } else if let Some(pi) = picked_idx {
-                                    "Picked {prompt.choices[pi]}. Expected {prompt.expected} ({prompt.reading})."
-                                } else {
-                                    "Answer: {prompt.expected} ({prompt.reading})."
-                                }
-                            }
-                        }
-                        div { class: "formation-box",
-                            div { class: "caption muted jp", lang: "ja",
-                                "{prompt.expected}（{prompt.reading}）  {prompt.meaning}"
-                            }
-                            div { class: "caption quiet", "{prompt.note}" }
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn btn-primary btn-block",
-                            "data-kbd": "enter",
-                            onclick: move |_| {
-                                let next_i = *idx.read() + 1;
-                                idx.set(next_i);
-                                revealed.set(false);
-                                check_status.set(None);
-                                chosen_opt.set(None);
-                                card_started_at.set(Utc::now());
-                            },
-                            if cur_num >= total_num { "Finish set" } else { "Next" }
-                        }
+                DrillMode::Mimetics => {
+                    let p = mimetic_prompts.read()[cur_idx].clone();
+                    ChoiceDrillCard {
+                        tag: p.kind.label().into(),
+                        meta: format!("{} · オノマトペ", p.level),
+                        cloze_jp: p.cloze_jp.into(),
+                        cloze_en: p.cloze_en.into(),
+                        choices: p.choices.to_vec(),
+                        correct_index: p.correct_index,
+                        stage: p.stage,
+                        form_code: p.kind.code(),
+                        expected_label: format!("{} ({})", p.expected, p.meaning),
+                        detail_line: format!("{}  {}", p.expected, p.meaning),
+                        note: p.note.into(),
                     }
                 }
-            }
-        }
-        DrillMode::Particles => {
-            let prompt = particle_prompts.read()[cur_idx].clone();
-            let stage_for_choice = prompt.stage;
-            let expected_idx = prompt.correct_index;
-            let kind_code = prompt.kind.code();
-            let choices = prompt.choices.clone();
-            let picked_idx = *chosen_opt.read();
-
-            rsx! {
-                div { class: "stack-md",
-                    {top_bar}
-
-                    div { class: "conj-card stack-sm",
-                        div { class: "row-between",
-                            span { class: "conj-form-tag", "{prompt.kind.label()}" }
-                            span { class: "caption quiet", "{prompt.level} · 助詞・接続" }
-                        }
-                        div { class: "prompt-center",
-                            div { class: "jp", lang: "ja", style: "font-size: clamp(1.35rem, 3.8vw + 0.6rem, 1.85rem); font-weight: 500; color: var(--ink); line-height: 1.55;",
-                                "{prompt.cloze_jp}"
-                            }
-                            div { class: "body-sm muted", "{prompt.cloze_en}" }
-                        }
-                    }
-
-                    if !is_rev {
-                        div { class: "grammar-choices",
-                            for (opt_i, label) in choices.into_iter().enumerate() {
-                                button {
-                                    r#type: "button",
-                                    class: "grammar-choice-btn jp",
-                                    lang: "ja",
-                                    onclick: move |_| {
-                                        let ok = opt_i == expected_idx;
-                                        let elapsed_ms = (Utc::now() - *card_started_at.read())
-                                            .num_milliseconds()
-                                            .clamp(0, 120_000) as u32;
-                                        state.record_conjugation_attempt(
-                                            stage_for_choice,
-                                            elapsed_ms,
-                                            ok,
-                                            Some(kind_code),
-                                        );
-                                        if ok {
-                                            let c = *correct_count.read() + 1;
-                                            correct_count.set(c);
-                                        }
-                                        chosen_opt.set(Some(opt_i));
-                                        check_status.set(Some(ok));
-                                        revealed.set(true);
-                                    },
-                                    "{label}"
-                                }
-                            }
-                        }
-                    } else {
-                        if let Some(ok) = *check_status.read() {
-                            div {
-                                class: if ok { "notice ok" } else { "notice error" },
-                                if ok {
-                                    "Correct: {prompt.expected} ({prompt.meaning})"
-                                } else if let Some(pi) = picked_idx {
-                                    "Picked {prompt.choices[pi]}. Expected {prompt.expected} ({prompt.meaning})."
-                                } else {
-                                    "Answer: {prompt.expected} ({prompt.meaning})."
-                                }
-                            }
-                        }
-                        div { class: "formation-box",
-                            div { class: "caption muted jp", lang: "ja",
-                                "{prompt.expected}  {prompt.meaning}"
-                            }
-                            div { class: "caption quiet", "{prompt.note}" }
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn btn-primary btn-block",
-                            "data-kbd": "enter",
-                            onclick: move |_| {
-                                let next_i = *idx.read() + 1;
-                                idx.set(next_i);
-                                revealed.set(false);
-                                check_status.set(None);
-                                chosen_opt.set(None);
-                                card_started_at.set(Utc::now());
-                            },
-                            if cur_num >= total_num { "Finish set" } else { "Next" }
-                        }
+                DrillMode::Idioms => {
+                    let p = idiom_prompts.read()[cur_idx].clone();
+                    ChoiceDrillCard {
+                        tag: p.kind.label().into(),
+                        meta: format!("{} · Idiom", p.level),
+                        cloze_jp: p.cloze_jp.into(),
+                        cloze_en: p.cloze_en.into(),
+                        choices: p.choices.to_vec(),
+                        correct_index: p.correct_index,
+                        stage: p.stage,
+                        form_code: p.kind.code(),
+                        expected_label: format!("{} ({})", p.expected, p.reading),
+                        detail_line: format!("{}（{}）  {}", p.expected, p.reading, p.meaning),
+                        note: p.note.into(),
                     }
                 }
-            }
-        }
-        DrillMode::Adverbs => {
-            let prompt = adverb_prompts.read()[cur_idx].clone();
-            let stage_for_choice = prompt.stage;
-            let expected_idx = prompt.correct_index;
-            let kind_code = prompt.kind.code();
-            let choices = prompt.choices.clone();
+                DrillMode::Particles => {
+                    let p = particle_prompts.read()[cur_idx].clone();
+                    ChoiceDrillCard {
+                        tag: p.kind.label().into(),
+                        meta: format!("{} · 助詞・接続", p.level),
+                        cloze_jp: p.cloze_jp.into(),
+                        cloze_en: p.cloze_en.into(),
+                        choices: p.choices.to_vec(),
+                        correct_index: p.correct_index,
+                        stage: p.stage,
+                        form_code: p.kind.code(),
+                        expected_label: format!("{} ({})", p.expected, p.meaning),
+                        detail_line: format!("{}  {}", p.expected, p.meaning),
+                        note: p.note.into(),
+                    }
+                }
+                _ => {
+                    let p = adverb_prompts.read()[cur_idx].clone();
+                    ChoiceDrillCard {
+                        tag: p.kind.label().into(),
+                        meta: format!("{} · 副詞", p.level),
+                        cloze_jp: p.cloze_jp.into(),
+                        cloze_en: p.cloze_en.into(),
+                        choices: p.choices.to_vec(),
+                        correct_index: p.correct_index,
+                        stage: p.stage,
+                        form_code: p.kind.code(),
+                        expected_label: format!("{} ({})", p.expected, p.reading),
+                        detail_line: format!("{}（{}）  {}", p.expected, p.reading, p.meaning),
+                        note: p.note.into(),
+                    }
+                }
+            };
+            let stage_for_choice = card.stage;
+            let expected_idx = card.correct_index;
+            let form_code = card.form_code;
             let picked_idx = *chosen_opt.read();
 
             rsx! {
@@ -1109,20 +761,20 @@ pub fn ConjugationView(mut state: AppState) -> Element {
 
                     div { class: "conj-card stack-sm",
                         div { class: "row-between",
-                            span { class: "conj-form-tag", "{prompt.kind.label()}" }
-                            span { class: "caption quiet", "{prompt.level} · 副詞" }
+                            span { class: "conj-form-tag", "{card.tag}" }
+                            span { class: "caption quiet", "{card.meta}" }
                         }
                         div { class: "prompt-center",
                             div { class: "jp", lang: "ja", style: "font-size: clamp(1.35rem, 3.8vw + 0.6rem, 1.85rem); font-weight: 500; color: var(--ink); line-height: 1.55;",
-                                "{prompt.cloze_jp}"
+                                "{card.cloze_jp}"
                             }
-                            div { class: "body-sm muted", "{prompt.cloze_en}" }
+                            div { class: "body-sm muted", "{card.cloze_en}" }
                         }
                     }
 
                     if !is_rev {
                         div { class: "grammar-choices",
-                            for (opt_i, label) in choices.into_iter().enumerate() {
+                            for (opt_i, label) in card.choices.iter().cloned().enumerate() {
                                 button {
                                     r#type: "button",
                                     class: "grammar-choice-btn jp",
@@ -1136,7 +788,7 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                                             stage_for_choice,
                                             elapsed_ms,
                                             ok,
-                                            Some(kind_code),
+                                            Some(form_code),
                                         );
                                         if ok {
                                             let c = *correct_count.read() + 1;
@@ -1155,19 +807,17 @@ pub fn ConjugationView(mut state: AppState) -> Element {
                             div {
                                 class: if ok { "notice ok" } else { "notice error" },
                                 if ok {
-                                    "Correct: {prompt.expected} ({prompt.reading})"
+                                    "Correct: {card.expected_label}"
                                 } else if let Some(pi) = picked_idx {
-                                    "Picked {prompt.choices[pi]}. Expected {prompt.expected} ({prompt.reading})."
+                                    "Picked {card.choices[pi]}. Expected {card.expected_label}."
                                 } else {
-                                    "Answer: {prompt.expected} ({prompt.reading})."
+                                    "Answer: {card.expected_label}."
                                 }
                             }
                         }
                         div { class: "formation-box",
-                            div { class: "caption muted jp", lang: "ja",
-                                "{prompt.expected}（{prompt.reading}）  {prompt.meaning}"
-                            }
-                            div { class: "caption quiet", "{prompt.note}" }
+                            div { class: "caption muted jp", lang: "ja", "{card.detail_line}" }
+                            div { class: "caption quiet", "{card.note}" }
                         }
                         button {
                             r#type: "button",

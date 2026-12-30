@@ -77,6 +77,26 @@ if (!window.__benkyouBridges) {
     const timer = setTimeout(() => finish(false), 8000);
     window.__benkyouUpdateWaiter = () => finish(true);
   });
+
+  window.__benkyouNativeReady = false;
+  window.__benkyouNativeWaiter = null;
+  window.__benkyouDispatchNative = () => {
+    if (window.__benkyouNativeWaiter) {
+      const w = window.__benkyouNativeWaiter;
+      window.__benkyouNativeWaiter = null;
+      w(true);
+    } else {
+      window.__benkyouNativeReady = true;
+    }
+  };
+  window.__benkyouWaitForNative = () => new Promise((resolve) => {
+    if (window.__benkyouNativeReady) {
+      window.__benkyouNativeReady = false;
+      resolve(true);
+    } else {
+      window.__benkyouNativeWaiter = resolve;
+    }
+  });
 }
 "#,
         );
@@ -111,9 +131,12 @@ if (!window.__benkyouBridges) {
 
         let should_check = {
             let prefs = state.preferences.read();
-            prefs.onboarding_completed && prefs.auto_check_updates
+            prefs.onboarding_completed
+                && prefs.auto_check_updates
+                && !*state.update_check_busy.read()
         };
         if should_check {
+            state.update_check_busy.set(true);
             if let Some(raw) = platform::fetch_latest_release_json().await {
                 if let Ok(Some(info)) = parse_github_release_status(
                     &raw,
@@ -123,6 +146,7 @@ if (!window.__benkyouBridges) {
                     state.available_update.set(Some(info));
                 }
             }
+            state.update_check_busy.set(false);
         }
     });
 
@@ -155,7 +179,7 @@ if (!window.__benkyouBridges) {
         }
     });
 
-    // When returning to Benkyou on Android from a home-screen widget tap or file picker, handle pending actions.
+    // Handle Android pending widget taps or imported backups on resume AND direct native dispatch (split-screen safe).
     #[cfg(target_os = "android")]
     use_future(move || async move {
         loop {
@@ -168,11 +192,21 @@ return await new Promise((resolve) => {
     done = true;
     document.removeEventListener("visibilitychange", onVis);
     window.removeEventListener("focus", finish);
+    if (window.__benkyouNativeWaiter === onNative) {
+      window.__benkyouNativeWaiter = null;
+    }
     setTimeout(() => resolve(true), 120);
   };
   const onVis = () => {
     if (!document.hidden) finish();
   };
+  const onNative = () => finish();
+  if (window.__benkyouNativeReady) {
+    window.__benkyouNativeReady = false;
+    resolve(true);
+    return;
+  }
+  window.__benkyouNativeWaiter = onNative;
   document.addEventListener("visibilitychange", onVis);
   window.addEventListener("focus", finish, { once: true });
 });
@@ -246,6 +280,7 @@ if (!window.__benkyouKbd) {
     let is_focus = route.is_focus_mode();
     let banner = state.status_banner.read().clone();
     let load_err = state.load_error.read().clone();
+    let storage_warn = state.storage_warning.read().clone();
     let show_update = if !is_focus && !*state.update_dismissed.read() {
         state.available_update.read().clone()
     } else {
@@ -277,6 +312,12 @@ if (!window.__benkyouKbd) {
 
             main {
                 class: if is_focus { "sheet-body focus" } else { "sheet-body" },
+
+                if let Some(warn) = storage_warn {
+                    div { class: "notice error",
+                        "{warn}"
+                    }
+                }
 
                 if let Some(err) = load_err {
                     div { class: "notice error",

@@ -1,10 +1,7 @@
 use crate::model::{
     CurriculumManifest, CurriculumStage, ItemId, ItemKind, ManifestEntry, SkillTrack, StudyItem,
 };
-use crate::planner::PlanProjection;
 use crate::romaji::{kana_to_romaji, normalize_reading};
-use crate::srs::{CardKey, ProgressSnapshot};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Active-recall presentation angle selected silently for a review card.
@@ -52,90 +49,6 @@ pub struct TodayQuota {
 pub struct DailySessionPlan {
     pub quota: TodayQuota,
     pub cards: Vec<SessionCard>,
-}
-
-/// Deterministically builds Today's Session:
-/// 1) Due FSRS reviews first (oldest due first, up to `max_reviews_per_session`).
-/// 2) New unlearned items (entering mandatory Learn mode) from the earliest unlocked
-///    incomplete stage, up to today's planner budget.
-pub fn build_today_session(
-    manifest: &CurriculumManifest,
-    snapshot: &ProgressSnapshot,
-    projection: &PlanProjection,
-    now: DateTime<Utc>,
-    max_reviews_per_session: usize,
-) -> DailySessionPlan {
-    let mut due_keys: Vec<(DateTime<Utc>, CardKey, CurriculumStage)> = Vec::new();
-    for entry in &manifest.entries {
-        if let Some(pc) = snapshot.card(entry.id, entry.primary_track()) {
-            if pc.is_due(now) {
-                due_keys.push((pc.due_at, pc.key, entry.stage));
-            }
-        }
-        if entry.has_writing_track() {
-            if let Some(wc) = snapshot.card(entry.id, SkillTrack::Writing) {
-                if wc.is_due(now) {
-                    due_keys.push((wc.due_at, wc.key, entry.stage));
-                }
-            }
-        }
-    }
-    due_keys.sort_by_key(|(due, key, _)| (*due, *key));
-
-    let total_due_reviews = due_keys.len();
-    let review_limit = max_reviews_per_session.max(10);
-    let mut cards: Vec<SessionCard> = due_keys
-        .into_iter()
-        .take(review_limit)
-        .map(|(_, key, stage)| SessionCard {
-            item_id: key.item_id,
-            stage,
-            kind: SessionCardKind::Review(key.track),
-            angle: RecallAngle::Standard,
-        })
-        .collect();
-    let queued_reviews = cards.len();
-
-    let new_target = projection.new_items_per_day as usize;
-    let mut queued_new_items = 0usize;
-
-    if new_target > 0 {
-        for stage in CurriculumStage::ALL {
-            if stage.level() > projection.target_level {
-                break;
-            }
-            if !snapshot.is_stage_unlocked(manifest, stage) {
-                break;
-            }
-            for entry in manifest.entries_in_stage(stage) {
-                if queued_new_items >= new_target {
-                    break;
-                }
-                if !snapshot.is_item_learned(entry) {
-                    cards.push(SessionCard {
-                        item_id: entry.id,
-                        stage,
-                        kind: SessionCardKind::Learn,
-                        angle: RecallAngle::Standard,
-                    });
-                    queued_new_items += 1;
-                }
-            }
-            if queued_new_items >= new_target {
-                break;
-            }
-        }
-    }
-
-    DailySessionPlan {
-        quota: TodayQuota {
-            total_due_reviews,
-            queued_reviews,
-            new_items_target: new_target,
-            queued_new_items,
-        },
-        cards,
-    }
 }
 
 /// Deterministically selects `count` distinct same-kind distractor literals,

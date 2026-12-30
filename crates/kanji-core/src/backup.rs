@@ -1,6 +1,4 @@
 use crate::adaptive::AdaptiveProfile;
-use crate::exam::ExamAttemptRecord;
-use crate::model::{CurriculumStage, ThemeMode};
 use crate::planner::CertificationPlan;
 use crate::reminders::ReminderSettings;
 use crate::srs::{CardProgress, ReviewLogEntry};
@@ -26,11 +24,8 @@ pub struct BackupSnapshot {
     pub schema_version: u32,
     pub exported_at: DateTime<Utc>,
     pub plan: Option<CertificationPlan>,
-    pub theme: ThemeMode,
     pub cards: Vec<CardProgress>,
     pub review_logs: Vec<ReviewLogEntry>,
-    pub exam_records: Vec<ExamAttemptRecord>,
-    pub exam_unlocked_stages: Vec<CurriculumStage>,
     #[serde(default)]
     pub adaptive_profile: AdaptiveProfile,
     #[serde(default)]

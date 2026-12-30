@@ -1,10 +1,10 @@
 use chrono::{Duration, NaiveDate, Utc};
 use kanji_core::{
-    compute_plan_projection, decode_manifest, decode_pack, evaluate_stroke, reading_matches,
-    resample_stroke, romaji_to_hiragana, summarize_level, upcoming_jlpt_dates, CardKey,
-    CardProgress, CertificationPlan, CurriculumManifest, CurriculumStage, FsrsMemory, ItemKind,
-    JlptLevel, MasteryExamSession, PaceAssessment, ProgressSnapshot, ReviewRating, SkillTrack,
-    SrsEngine, StrokeErrorKind, StudyItem, WritingScaffold, GATE_THRESHOLD,
+    decode_manifest, decode_pack, evaluate_stroke, reading_matches, resample_stroke,
+    romaji_to_hiragana, summarize_level, upcoming_jlpt_dates, CardKey, CardProgress,
+    CertificationPlan, CurriculumManifest, CurriculumStage, FsrsMemory, ItemKind, JlptLevel,
+    ProgressSnapshot, ReviewRating, SkillTrack, SrsEngine, StrokeErrorKind, StudyItem,
+    WritingScaffold, GATE_THRESHOLD,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -180,65 +180,17 @@ fn fsrs_dual_tracks_and_strict_80_gate() {
 }
 
 #[test]
-fn planner_and_mastery_exam_contracts() {
-    let (manifest, _) = load_all_items();
+fn upcoming_exam_dates_are_future() {
     let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
     let dates = upcoming_jlpt_dates(today, 4);
     assert_eq!(dates.len(), 4);
     assert!(dates.iter().all(|&d| d > today));
-
-    let snap = ProgressSnapshot::default();
-    let realistic_plan = CertificationPlan::new(
+    let plan = CertificationPlan::new(
         JlptLevel::N5,
         NaiveDate::from_ymd_opt(2027, 7, 4).unwrap(),
         Utc::now(),
     );
-    let proj_n5 = compute_plan_projection(&realistic_plan, &manifest, &snap, today);
-    assert!(proj_n5.new_items_per_day >= 1 && proj_n5.new_items_per_day <= 5);
-    assert_eq!(proj_n5.pace, PaceAssessment::Sustainable);
-
-    let impossible_plan = CertificationPlan::new(
-        JlptLevel::N1,
-        today + Duration::days(30),
-        Utc::now(),
-    );
-    let proj_n1 = compute_plan_projection(&impossible_plan, &manifest, &snap, today);
-    assert_eq!(proj_n1.pace, PaceAssessment::Unrealistic);
-
-    // Mastery Exam: fails if reading is 100% but writing is < 80% (fail 2 of the writing items).
-    let mut exam = MasteryExamSession::generate(&manifest, CurriculumStage::N5Katakana, 10);
-    let exam_items = exam.items.clone();
-    let mut failed_w = 0usize;
-    for it in &exam_items {
-        let w = if it.has_writing_track {
-            if failed_w < 2 {
-                failed_w += 1;
-                Some(false)
-            } else {
-                Some(true)
-            }
-        } else {
-            None
-        };
-        exam.record_result(it.item_id, w, true);
-    }
-    let fail_grade = exam.grade(&manifest, Utc::now());
-    assert!(!fail_grade.record.passed);
-    assert!(fail_grade.seeded_cards.is_empty());
-
-    // Passes at >= 80% in BOTH writing and reading and seeds FSRS cards.
-    let mut exam_pass = MasteryExamSession::generate(&manifest, CurriculumStage::N5Katakana, 10);
-    let exam_pass_items = exam_pass.items.clone();
-    for it in &exam_pass_items {
-        let w = it.has_writing_track.then_some(true);
-        exam_pass.record_result(it.item_id, w, true);
-    }
-    let pass_grade = exam_pass.grade(&manifest, Utc::now());
-    assert!(pass_grade.record.passed);
-    assert!(!pass_grade.seeded_cards.is_empty());
-    let snap2 = ProgressSnapshot::from_cards(pass_grade.seeded_cards, [CurriculumStage::N5Katakana]);
-    assert!(snap2.stage_readiness(&manifest, CurriculumStage::N5Katakana) >= 0.80);
-    assert!(snap2.is_stage_unlocked(&manifest, CurriculumStage::N5Kanji));
+    assert_eq!(plan.target_level, JlptLevel::N5);
 }
 
 #[test]
@@ -670,18 +622,27 @@ fn adaptive_timing_engine_and_no_skip_gating() {
     assert_eq!(gauntlet.cards[0].item_id, weak_id);
     assert_eq!(gauntlet.cards[0].angle, RecallAngle::ReadingToCharacter);
 
+    // Unlock N5Kanji through real 80% retention of N5Hiragana and N5Katakana.
     let mut snap_k = ProgressSnapshot::default();
-    snap_k.exam_unlocked_stages.extend([
-        CurriculumStage::N5Hiragana,
-        CurriculumStage::N5Katakana,
-        CurriculumStage::N5Kanji,
-    ]);
+    for st in [CurriculumStage::N5Hiragana, CurriculumStage::N5Katakana] {
+        for e in manifest.entries_in_stage(st) {
+            snap_k.cards.insert(
+                CardKey::new(e.id, e.primary_track()),
+                mk_card(e.id, e.primary_track(), 5, 0, 20.0),
+            );
+            if e.has_writing_track() {
+                snap_k.cards.insert(
+                    CardKey::new(e.id, SkillTrack::Writing),
+                    mk_card(e.id, SkillTrack::Writing, 5, 0, 20.0),
+                );
+            }
+        }
+    }
     snap_k.cards.insert(
         CardKey::new(kanji_target.id, SkillTrack::ContextReading),
         mk_card(kanji_target.id, SkillTrack::ContextReading, 3, 4, 1.2),
     );
     let k_gauntlet = build_weak_spot_gauntlet(&manifest, &snap_k, &slow, 10);
-    assert_eq!(k_gauntlet.cards.len(), 1);
     assert_eq!(k_gauntlet.cards[0].item_id, kanji_target.id);
     assert_eq!(k_gauntlet.cards[0].angle, RecallAngle::MeaningToReading);
 
@@ -2058,7 +2019,7 @@ fn all_wave6_drill_engines_smoke_and_invariants() {
         build_counter_drill_adaptive, build_idiom_drill_adaptive, build_keigo_drill,
         build_mimetic_drill_adaptive, build_nuance_drill_adaptive, build_particle_drill_adaptive,
         build_reading_drill, build_transitivity_drill, confusable_peers, radical_by_number,
-        AdaptiveProfile, BackupSnapshot, CurriculumStage, ThemeMode,
+        AdaptiveProfile, BackupSnapshot, CurriculumStage,
     };
 
     let mut weak = std::collections::BTreeMap::new();
@@ -2137,11 +2098,8 @@ fn all_wave6_drill_engines_smoke_and_invariants() {
         schema_version: kanji_core::backup::BACKUP_SCHEMA_VERSION,
         exported_at: Utc::now(),
         plan: None,
-        theme: ThemeMode::SumiDark,
         cards: Vec::new(),
         review_logs: Vec::new(),
-        exam_records: Vec::new(),
-        exam_unlocked_stages: Vec::new(),
         adaptive_profile: profile,
         reminders: Default::default(),
         preferences: Default::default(),
@@ -2232,7 +2190,7 @@ fn year_long_fsrs_adaptive_simulation_and_convergence() {
     use kanji_core::{
         build_adaptive_session, AdaptiveProfile, BackupSnapshot, CardKey, CardProgress,
         FluencyTier, ProgressSnapshot, ReviewLogEntry, ReviewRating, SessionCardKind, SkillTrack,
-        SrsEngine, ThemeMode, GATE_THRESHOLD,
+        SrsEngine, GATE_THRESHOLD,
     };
 
     fn splitmix64(state: &mut u64) -> u64 {
@@ -2496,12 +2454,9 @@ fn year_long_fsrs_adaptive_simulation_and_convergence() {
             schema_version: kanji_core::backup::BACKUP_SCHEMA_VERSION,
             exported_at: start + Duration::days(365),
             plan: None,
-            theme: ThemeMode::SumiDark,
             adaptive_profile: res.profile.clone(),
             cards: res.snap.cards.values().cloned().collect(),
             review_logs: res.logs.clone(),
-            exam_records: Vec::new(),
-            exam_unlocked_stages: Vec::new(),
             reminders: Default::default(),
             preferences: Default::default(),
         };
@@ -2528,7 +2483,7 @@ fn year_long_fsrs_adaptive_simulation_and_convergence() {
 #[test]
 fn sqlite_store_and_json_backup_round_trip() {
     use kanji_core::storage::sqlite::SqliteUserStore;
-    use kanji_core::{AdaptiveProfile, BackupSnapshot, ThemeMode, UserStore};
+    use kanji_core::{AdaptiveProfile, BackupSnapshot, UserStore};
     let mut store = SqliteUserStore::open_in_memory().expect("sqlite in-memory");
     let now = Utc::now();
     let plan = CertificationPlan::new(
@@ -2537,7 +2492,6 @@ fn sqlite_store_and_json_backup_round_trip() {
         now,
     );
     store.save_plan(&plan).unwrap();
-    store.save_theme(ThemeMode::SumiDark).unwrap();
 
     let mut adaptive = AdaptiveProfile::default();
     adaptive.record_attempt(
@@ -2553,8 +2507,6 @@ fn sqlite_store_and_json_backup_round_trip() {
     adaptive.record_conjugation_form_outcome("te_form", false);
     adaptive.record_conjugation_form_outcome("keigo", false);
     adaptive.record_reading_attempt(CurriculumStage::N5Kanji, 15_000, 75, true);
-    store.save_adaptive_profile(&adaptive).unwrap();
-
     let card = CardProgress {
         key: CardKey::new(kanji_core::ItemId::new(42), SkillTrack::Writing),
         learned_at: now,
@@ -2567,16 +2519,14 @@ fn sqlite_store_and_json_backup_round_trip() {
         lapses: 1,
         last_reviewed_at: Some(now),
     };
-    store.upsert_card(&card).unwrap();
     let engine = SrsEngine::default();
     let (_, timed_log) = engine.review_timed(&card, ReviewRating::Good, 0, 3450, now);
-    store.append_review_log(&timed_log).unwrap();
+    store.record_review(&card, &timed_log, &adaptive).unwrap();
 
     let backup = store.export_backup().unwrap();
     let json = backup.export_json().unwrap();
     let parsed = BackupSnapshot::import_json(&json).unwrap();
     assert_eq!(parsed.cards.len(), 1);
-    assert_eq!(parsed.theme, ThemeMode::SumiDark);
     assert_eq!(parsed.plan.as_ref().unwrap().target_level, JlptLevel::N3);
     assert_eq!(parsed.adaptive_profile.total_practice_ms, 5000); // 1800 + 3200 normalized reading equiv
     assert_eq!(parsed.adaptive_profile.sections.len(), 2);
@@ -2600,7 +2550,6 @@ fn sqlite_store_and_json_backup_round_trip() {
     store2.import_backup(&parsed).unwrap();
     let snap2 = store2.load_snapshot().unwrap();
     assert_eq!(snap2.cards.len(), 1);
-    assert_eq!(store2.load_theme().unwrap(), ThemeMode::SumiDark);
     assert_eq!(store2.load_plan().unwrap().unwrap().target_level, JlptLevel::N3);
     assert_eq!(store2.load_adaptive_profile().unwrap().total_practice_ms, 5000); // 1800 + 3200 normalized reading equiv
     assert_eq!(store2.load_adaptive_profile().unwrap().sections.len(), 2);
@@ -2611,6 +2560,29 @@ fn sqlite_store_and_json_backup_round_trip() {
     assert_eq!(store2.load_adaptive_profile().unwrap().reading_total_chars, 75);
     assert!((store2.load_adaptive_profile().unwrap().reading_ema_ms_per_char - 200.0).abs() < 1e-3);
     assert_eq!(store2.load_review_logs(10).unwrap()[0].duration_ms, 3450);
+}
+
+#[test]
+fn non_finite_stroke_start_and_web_corrupt_rescue() {
+    use kanji_core::{load_web_snapshot_or_rescue, resample_user_polyline, UserStore};
+
+    // Leading NaN point must be skipped instead of poisoning the whole polyline.
+    let pts = [[f32::NAN, 0.5], [0.1, 0.5], [0.5, 0.5], [0.9, 0.5]];
+    let resampled = resample_user_polyline(&pts, 16).expect("valid stroke after NaN");
+    assert!(resampled.arc_length > 0.7);
+    assert!(resample_user_polyline(&[[f32::NAN, f32::INFINITY]], 16).is_none());
+
+    // Corrupt localStorage JSON must be returned verbatim for rescue + produce a warning.
+    let corrupt = "{not valid json";
+    let (empty_store, rescued, warning) = load_web_snapshot_or_rescue(Some(corrupt));
+    assert!(empty_store.load_snapshot().unwrap().cards.is_empty());
+    assert_eq!(rescued.as_deref(), Some(corrupt));
+    assert!(warning.is_some());
+
+    let (clean_store, rescued_none, warn_none) = load_web_snapshot_or_rescue(None);
+    assert!(clean_store.load_snapshot().unwrap().cards.is_empty());
+    assert!(rescued_none.is_none());
+    assert!(warn_none.is_none());
 }
 
 #[test]

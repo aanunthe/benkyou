@@ -4,7 +4,7 @@ use crate::model::{
 use chrono::{DateTime, Duration, Utc};
 use fsrs::{current_retrievability, MemoryState, DEFAULT_PARAMETERS, FSRS};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Prerequisite readiness required to unlock the next curriculum stage (strictly 80%).
 pub const GATE_THRESHOLD: f32 = 0.80;
@@ -358,21 +358,16 @@ pub fn item_readiness(
     }
 }
 
-/// Snapshot of user progress queried by readiness, gating, planner, and session builder.
+/// Snapshot of user progress queried by readiness, gating, and session builder.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProgressSnapshot {
     pub cards: HashMap<CardKey, CardProgress>,
-    pub exam_unlocked_stages: HashSet<CurriculumStage>,
 }
 
 impl ProgressSnapshot {
-    pub fn from_cards(
-        cards: impl IntoIterator<Item = CardProgress>,
-        exam_unlocked_stages: impl IntoIterator<Item = CurriculumStage>,
-    ) -> Self {
+    pub fn from_cards(cards: impl IntoIterator<Item = CardProgress>) -> Self {
         Self {
             cards: cards.into_iter().map(|c| (c.key, c)).collect(),
-            exam_unlocked_stages: exam_unlocked_stages.into_iter().collect(),
         }
     }
 
@@ -433,30 +428,19 @@ impl ProgressSnapshot {
         let mut unlocked = [false; 7];
         for stage in CurriculumStage::ALL {
             let idx = stage.order();
-            unlocked[idx] = if self.exam_unlocked_stages.contains(&stage) {
-                true
-            } else if let Some(prereq) = stage.prerequisite() {
-                self.exam_unlocked_stages.contains(&prereq)
-                    || readiness[prereq.order()] >= GATE_THRESHOLD
-            } else {
-                true
-            };
+            unlocked[idx] = stage
+                .prerequisite()
+                .is_none_or(|prereq| readiness[prereq.order()] >= GATE_THRESHOLD);
         }
         (readiness, unlocked)
     }
 
     /// Strict 80% prerequisite gating: a stage unlocks only when its prerequisite stage
-    /// reaches >= 80.0% readiness (or when the user cleared the prerequisite's Mastery Exam).
+    /// reaches >= 80.0% readiness.
     pub fn is_stage_unlocked(&self, manifest: &CurriculumManifest, stage: CurriculumStage) -> bool {
-        if self.exam_unlocked_stages.contains(&stage) {
-            return true;
-        }
         let Some(prereq) = stage.prerequisite() else {
             return true;
         };
-        if self.exam_unlocked_stages.contains(&prereq) {
-            return true;
-        }
         self.stage_readiness(manifest, prereq) >= GATE_THRESHOLD
     }
 }
@@ -472,7 +456,6 @@ pub struct StageSummary {
     /// Stability-weighted readiness in `[0.0, 1.0]`.
     pub readiness: f32,
     pub is_unlocked: bool,
-    pub unlocked_via_exam: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -542,7 +525,6 @@ pub fn summarize_stage(
         due_count,
         readiness,
         is_unlocked: snapshot.is_stage_unlocked(manifest, stage),
-        unlocked_via_exam: snapshot.exam_unlocked_stages.contains(&stage),
     }
 }
 
@@ -646,12 +628,9 @@ pub fn summarize_all_levels(
     for stage in CurriculumStage::ALL {
         let idx = stage.order();
         let acc = accs[idx];
-        let unlocked_via_exam = snapshot.exam_unlocked_stages.contains(&stage);
-        let is_unlocked = unlocked_via_exam
-            || stage.prerequisite().is_none_or(|prereq| {
-                snapshot.exam_unlocked_stages.contains(&prereq)
-                    || stage_readiness[prereq.order()] >= GATE_THRESHOLD
-            });
+        let is_unlocked = stage
+            .prerequisite()
+            .is_none_or(|prereq| stage_readiness[prereq.order()] >= GATE_THRESHOLD);
         stage_summaries.push(StageSummary {
             stage,
             total_items: acc.total_items,
@@ -661,7 +640,6 @@ pub fn summarize_all_levels(
             due_count: acc.due_count,
             readiness: stage_readiness[idx],
             is_unlocked,
-            unlocked_via_exam,
         });
     }
 

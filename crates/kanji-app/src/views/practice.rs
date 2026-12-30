@@ -735,7 +735,10 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                         r#type: "button",
                                         class: "btn-text",
                                         style: "align-self: center;",
-                                        onclick: move |_| revealed.set(true),
+                                        onclick: move |_| {
+                                            check_status.set(Some(false));
+                                            revealed.set(true);
+                                        },
                                         "Reveal answer"
                                     }
                                 }
@@ -971,7 +974,10 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                         r#type: "button",
                                         class: "btn-text",
                                         style: "align-self: center;",
-                                        onclick: move |_| revealed.set(true),
+                                        onclick: move |_| {
+                                            check_status.set(Some(false));
+                                            revealed.set(true);
+                                        },
                                         "Reveal answer"
                                     }
                                 }

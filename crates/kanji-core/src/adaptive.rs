@@ -592,39 +592,36 @@ fn pick_interleaved_new_items(
     out
 }
 
-/// Builds the silent background session queue:
-/// 1) Due FSRS reviews across unlocked stages (lapses, section weakness, oldest due first).
-/// 2) Extra reinforcement drills drawn from weak sections & lowest-stability learned items
-///    ("practice over practice").
-/// 3) Interleaved new unlearned items strictly from the earliest unlocked incomplete stage
-///    (always starting at N5, never skipping).
-pub fn build_adaptive_session(
+type DueKey = (u32, u32, DateTime<Utc>, CardKey, CurriculumStage);
+type WeakKey = (u32, f32, u32, CardKey, CurriculumStage);
+
+fn collect_unlocked_cards(
     manifest: &CurriculumManifest,
     snapshot: &ProgressSnapshot,
     profile: &AdaptiveProfile,
+    unlocked: &[bool; 7],
     now: DateTime<Utc>,
-    max_cards: usize,
-) -> DailySessionPlan {
-    let limit = max_cards.max(8);
-    let (readiness, unlocked) = snapshot.all_stage_readiness_and_unlocks(manifest);
-    let active_stage = active_stage_from_state(&readiness, &unlocked);
-    let entry_map: HashMap<ItemId, &ManifestEntry> =
-        manifest.entries.iter().map(|e| (e.id, e)).collect();
-    let new_target = profile.new_items_budget(active_stage);
-    let reinforce_target = profile.reinforcement_budget(active_stage);
-
-    let mut due_keys: Vec<(u32, u32, DateTime<Utc>, CardKey, CurriculumStage)> = Vec::new();
-    let mut weak_candidates: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
-    let mut seen: HashSet<CardKey> = HashSet::new();
+    writing_first: bool,
+) -> (Vec<DueKey>, Vec<WeakKey>, Vec<WeakKey>) {
+    let mut due_keys: Vec<DueKey> = Vec::new();
+    let mut weak_candidates: Vec<WeakKey> = Vec::new();
 
     for entry in &manifest.entries {
         if !unlocked[entry.stage.order()] {
             continue;
         }
         let primary = entry.primary_track();
-        let mut tracks = vec![primary];
-        if entry.has_writing_track() {
-            tracks.push(SkillTrack::Writing);
+        let mut tracks = Vec::with_capacity(2);
+        if writing_first {
+            if entry.has_writing_track() {
+                tracks.push(SkillTrack::Writing);
+            }
+            tracks.push(primary);
+        } else {
+            tracks.push(primary);
+            if entry.has_writing_track() {
+                tracks.push(SkillTrack::Writing);
+            }
         }
         for track in tracks {
             if let Some(card) = snapshot.card(entry.id, track) {
@@ -652,89 +649,104 @@ pub fn build_adaptive_session(
             .then_with(|| a.3.cmp(&b.3))
     });
 
+    let mut confusable = Vec::new();
+    let mut regular = Vec::new();
+    for cand in weak_candidates {
+        if profile.confusable_queue.contains(&cand.3.item_id) {
+            confusable.push(cand);
+        } else {
+            regular.push(cand);
+        }
+    }
+    (due_keys, confusable, regular)
+}
+
+fn push_review_card(
+    cards: &mut Vec<SessionCard>,
+    seen: &mut HashSet<CardKey>,
+    entry_map: &HashMap<ItemId, &ManifestEntry>,
+    snapshot: &ProgressSnapshot,
+    profile: &AdaptiveProfile,
+    (key, stage): (CardKey, CurriculumStage),
+    prefer_match: bool,
+) -> bool {
+    if !seen.insert(key) {
+        return false;
+    }
+    let angle = if prefer_match && key.track == SkillTrack::ContextReading {
+        RecallAngle::ReadingToCharacter
+    } else {
+        entry_map
+            .get(&key.item_id)
+            .copied()
+            .zip(snapshot.card(key.item_id, key.track))
+            .map(|(e, c)| pick_recall_angle(e, c, profile))
+            .unwrap_or(RecallAngle::Standard)
+    };
+    cards.push(SessionCard {
+        item_id: key.item_id,
+        stage,
+        kind: SessionCardKind::Review(key.track),
+        angle,
+    });
+    true
+}
+
+/// Builds the silent background session queue:
+/// 1) Due FSRS reviews across unlocked stages (lapses, section weakness, oldest due first).
+/// 2) Extra reinforcement drills drawn from weak sections & lowest-stability learned items
+///    ("practice over practice").
+/// 3) Interleaved new unlearned items strictly from the earliest unlocked incomplete stage
+///    (always starting at N5, never skipping).
+pub fn build_adaptive_session(
+    manifest: &CurriculumManifest,
+    snapshot: &ProgressSnapshot,
+    profile: &AdaptiveProfile,
+    now: DateTime<Utc>,
+    max_cards: usize,
+) -> DailySessionPlan {
+    let limit = max_cards.max(8);
+    let (readiness, unlocked) = snapshot.all_stage_readiness_and_unlocks(manifest);
+    let active_stage = active_stage_from_state(&readiness, &unlocked);
+    let entry_map: HashMap<ItemId, &ManifestEntry> =
+        manifest.entries.iter().map(|e| (e.id, e)).collect();
+    let new_target = profile.new_items_budget(active_stage);
+    let reinforce_target = profile.reinforcement_budget(active_stage);
+
+    let (due_keys, confusable_candidates, regular_candidates) =
+        collect_unlocked_cards(manifest, snapshot, profile, &unlocked, now, false);
+
     let total_due_reviews = due_keys.len();
     let mut cards: Vec<SessionCard> = Vec::new();
+    let mut seen: HashSet<CardKey> = HashSet::new();
 
     // Reserve room for new items when available so learners always make forward progress.
     let review_cap = limit.saturating_sub(new_target.min(limit / 2));
     for (_, _, _, key, stage) in due_keys.into_iter().take(review_cap) {
-        if seen.insert(key) {
-            let angle = entry_map
-                .get(&key.item_id)
-                .copied()
-                .zip(snapshot.card(key.item_id, key.track))
-                .map(|(e, c)| pick_recall_angle(e, c, profile))
-                .unwrap_or(RecallAngle::Standard);
-            cards.push(SessionCard {
-                item_id: key.item_id,
-                stage,
-                kind: SessionCardKind::Review(key.track),
-                angle,
-            });
-        }
+        push_review_card(&mut cards, &mut seen, &entry_map, snapshot, profile, (key, stage), false);
     }
     let queued_reviews = cards.len();
 
-    // Add reinforcement drills prioritizing queued confusable twins first,
-    // then weak sections & low-stability learned items.
     let mut reinforced = 0usize;
-    let mut confusable_candidates: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
-    let mut regular_candidates: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
-    for cand in weak_candidates {
-        if profile.confusable_queue.contains(&cand.3.item_id) {
-            confusable_candidates.push(cand);
-        } else {
-            regular_candidates.push(cand);
-        }
-    }
-    for (_, _, _, key, stage) in confusable_candidates {
-        if reinforced >= reinforce_target || cards.len() >= review_cap + reinforce_target {
-            break;
-        }
-        if cards.len() >= limit {
-            break;
-        }
-        if seen.insert(key) {
-            let angle = if key.track == SkillTrack::ContextReading {
-                RecallAngle::ReadingToCharacter
-            } else {
-                entry_map
-                    .get(&key.item_id)
-                    .copied()
-                    .zip(snapshot.card(key.item_id, key.track))
-                    .map(|(e, c)| pick_recall_angle(e, c, profile))
-                    .unwrap_or(RecallAngle::Standard)
-            };
-            cards.push(SessionCard {
-                item_id: key.item_id,
-                stage,
-                kind: SessionCardKind::Review(key.track),
-                angle,
-            });
-            reinforced += 1;
-        }
-    }
-    for (_, _, _, key, stage) in regular_candidates {
-        if reinforced >= reinforce_target || cards.len() >= review_cap + reinforce_target {
-            break;
-        }
-        if cards.len() >= limit {
-            break;
-        }
-        if seen.insert(key) {
-            let angle = entry_map
-                .get(&key.item_id)
-                .copied()
-                .zip(snapshot.card(key.item_id, key.track))
-                .map(|(e, c)| pick_recall_angle(e, c, profile))
-                .unwrap_or(RecallAngle::Standard);
-            cards.push(SessionCard {
-                item_id: key.item_id,
-                stage,
-                kind: SessionCardKind::Review(key.track),
-                angle,
-            });
-            reinforced += 1;
+    for (cands, prefer_match) in [(confusable_candidates, true), (regular_candidates, false)] {
+        for (_, _, _, key, stage) in cands {
+            if reinforced >= reinforce_target
+                || cards.len() >= review_cap + reinforce_target
+                || cards.len() >= limit
+            {
+                break;
+            }
+            if push_review_card(
+                &mut cards,
+                &mut seen,
+                &entry_map,
+                snapshot,
+                profile,
+                (key, stage),
+                prefer_match,
+            ) {
+                reinforced += 1;
+            }
         }
     }
 
@@ -785,119 +797,35 @@ pub fn build_intensive_drill(
     let entry_map: HashMap<ItemId, &ManifestEntry> =
         manifest.entries.iter().map(|e| (e.id, e)).collect();
 
-    let mut due_keys: Vec<(u32, u32, DateTime<Utc>, CardKey, CurriculumStage)> = Vec::new();
-    let mut weak_keys: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
-    let mut seen: HashSet<CardKey> = HashSet::new();
-
-    for entry in &manifest.entries {
-        if !unlocked[entry.stage.order()] {
-            continue;
-        }
-        let primary = entry.primary_track();
-        let mut tracks = Vec::with_capacity(2);
-        if entry.has_writing_track() {
-            tracks.push(SkillTrack::Writing);
-        }
-        tracks.push(primary);
-        for track in tracks {
-            if let Some(card) = snapshot.card(entry.id, track) {
-                let w_prio = weakness_priority(profile, entry.stage, track);
-                if card.is_due(now) {
-                    due_keys.push((u32::MAX - card.lapses, w_prio, card.due_at, card.key, entry.stage));
-                } else {
-                    weak_keys.push((
-                        w_prio,
-                        card.stability(),
-                        u32::MAX - card.lapses,
-                        card.key,
-                        entry.stage,
-                    ));
-                }
-            }
-        }
-    }
-
-    due_keys.sort_by_key(|(inv_lapses, w_prio, due, key, _)| (*inv_lapses, *w_prio, *due, *key));
-    weak_keys.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-            .then_with(|| a.2.cmp(&b.2))
-            .then_with(|| a.3.cmp(&b.3))
-    });
+    let (due_keys, confusable_weak, regular_weak) =
+        collect_unlocked_cards(manifest, snapshot, profile, &unlocked, now, true);
 
     let total_due_reviews = due_keys.len();
     let mut cards: Vec<SessionCard> = Vec::new();
+    let mut seen: HashSet<CardKey> = HashSet::new();
 
     for (_, _, _, key, stage) in due_keys {
         if cards.len() >= limit {
             break;
         }
-        if seen.insert(key) {
-            let angle = entry_map
-                .get(&key.item_id)
-                .copied()
-                .zip(snapshot.card(key.item_id, key.track))
-                .map(|(e, c)| pick_recall_angle(e, c, profile))
-                .unwrap_or(RecallAngle::Standard);
-            cards.push(SessionCard {
-                item_id: key.item_id,
-                stage,
-                kind: SessionCardKind::Review(key.track),
-                angle,
-            });
-        }
+        push_review_card(&mut cards, &mut seen, &entry_map, snapshot, profile, (key, stage), false);
     }
     let queued_reviews = cards.len();
 
-    let mut confusable_weak: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
-    let mut regular_weak: Vec<(u32, f32, u32, CardKey, CurriculumStage)> = Vec::new();
-    for cand in weak_keys {
-        if profile.confusable_queue.contains(&cand.3.item_id) {
-            confusable_weak.push(cand);
-        } else {
-            regular_weak.push(cand);
-        }
-    }
-    for (_, _, _, key, stage) in confusable_weak {
-        if cards.len() >= limit {
-            break;
-        }
-        if seen.insert(key) {
-            let angle = if key.track == SkillTrack::ContextReading {
-                RecallAngle::ReadingToCharacter
-            } else {
-                entry_map
-                    .get(&key.item_id)
-                    .copied()
-                    .zip(snapshot.card(key.item_id, key.track))
-                    .map(|(e, c)| pick_recall_angle(e, c, profile))
-                    .unwrap_or(RecallAngle::Standard)
-            };
-            cards.push(SessionCard {
-                item_id: key.item_id,
-                stage,
-                kind: SessionCardKind::Review(key.track),
-                angle,
-            });
-        }
-    }
-    for (_, _, _, key, stage) in regular_weak {
-        if cards.len() >= limit {
-            break;
-        }
-        if seen.insert(key) {
-            let angle = entry_map
-                .get(&key.item_id)
-                .copied()
-                .zip(snapshot.card(key.item_id, key.track))
-                .map(|(e, c)| pick_recall_angle(e, c, profile))
-                .unwrap_or(RecallAngle::Standard);
-            cards.push(SessionCard {
-                item_id: key.item_id,
-                stage,
-                kind: SessionCardKind::Review(key.track),
-                angle,
-            });
+    for (cands, prefer_match) in [(confusable_weak, true), (regular_weak, false)] {
+        for (_, _, _, key, stage) in cands {
+            if cards.len() >= limit {
+                break;
+            }
+            push_review_card(
+                &mut cards,
+                &mut seen,
+                &entry_map,
+                snapshot,
+                profile,
+                (key, stage),
+                prefer_match,
+            );
         }
     }
 

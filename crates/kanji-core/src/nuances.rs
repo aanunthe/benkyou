@@ -235,14 +235,6 @@ pub const NUANCE_BANK: &[NuanceEntry] = &[
     entry("syn_52", NuanceKind::Synonym, JlptLevel::N1, "resolving", "ひとでぶそくを＿＿するため、じどうかをすすめた。", "To eliminate the labor shortage, they advanced automation.", "解消", "解決", "解消 = dissolve a shortage, stress, or mismatch; 解決 = solve a dispute/puzzle."),
 ];
 
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
 /// Builds a deterministic, JLPT-scoped homophone & synonym nuance drill set,
 /// silently prioritizing whichever nuance kind (`nuance_homophone` / `nuance_synonym`)
 /// has higher accumulated weakness in `AdaptiveProfile`.
@@ -252,38 +244,20 @@ pub fn build_nuance_drill_adaptive(
     count: usize,
     weakness: &BTreeMap<String, u32>,
 ) -> Vec<NuancePrompt> {
-    if count == 0 {
-        return Vec::new();
-    }
     let mut rng = seed ^ 0x5A17_9C21_D408_33B1;
-    let pool: Vec<&NuanceEntry> = NUANCE_BANK
-        .iter()
-        .filter(|e| e.level <= max_level)
-        .collect();
-    if pool.is_empty() {
-        return Vec::new();
-    }
-
-    let mut ranked: Vec<(u32, u64, &NuanceEntry)> = pool
+    let (picked, _) = crate::rank_adaptive_bank(
+        NUANCE_BANK,
+        max_level,
+        &mut rng,
+        count,
+        weakness,
+        |e| e.level,
+        |e| e.kind.code(),
+    );
+    picked
         .into_iter()
         .map(|e| {
-            let w = weakness.get(e.kind.code()).copied().unwrap_or(0);
-            let jitter = splitmix64(&mut rng);
-            let bucket = if w > 0 && (jitter % 10) < (w.min(6) as u64 + 2) {
-                0
-            } else {
-                1
-            };
-            (bucket, jitter, e)
-        })
-        .collect();
-    ranked.sort_by_key(|(bucket, jitter, _)| (*bucket, *jitter));
-
-    ranked
-        .into_iter()
-        .take(count.min(NUANCE_BANK.len()))
-        .map(|(_, _, e)| {
-            let flip = (splitmix64(&mut rng) & 1) == 1;
+            let flip = (crate::splitmix64(&mut rng) & 1) == 1;
             let (options, expected_index) = if flip {
                 ([e.distractor.to_string(), e.correct.to_string()], 1)
             } else {

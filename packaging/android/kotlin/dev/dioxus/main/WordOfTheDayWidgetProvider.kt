@@ -100,7 +100,6 @@ class WordOfTheDayWidgetProvider : AppWidgetProvider() {
                 return
             }
             refreshAllWidgets(context)
-            scheduleNextRotation(context)
         }
 
         fun refreshAllWidgets(context: Context) {
@@ -111,6 +110,7 @@ class WordOfTheDayWidgetProvider : AppWidgetProvider() {
             for (id in ids) {
                 updateWidget(context, manager, id, null)
             }
+            scheduleNextRotation(context)
         }
 
         private fun visualUnits(text: String): Float {

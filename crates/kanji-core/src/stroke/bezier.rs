@@ -256,10 +256,13 @@ pub fn resample_user_polyline(raw: &[[f32; 2]], sample_count: usize) -> Option<R
     }
     let sample_count = sample_count.max(8);
 
-    // Deduplicate jittery micro-movements while keeping start and end exact.
-    let mut cleaned: Vec<[f32; 2]> = Vec::with_capacity(raw.len());
-    cleaned.push(raw[0]);
-    for &pt in &raw[1..] {
+    // Start from the first finite coordinate so a glitchy NaN start point cannot poison the whole stroke.
+    let first_idx = raw
+        .iter()
+        .position(|p| p[0].is_finite() && p[1].is_finite())?;
+    let mut cleaned: Vec<[f32; 2]> = Vec::with_capacity(raw.len() - first_idx);
+    cleaned.push(raw[first_idx]);
+    for &pt in &raw[first_idx + 1..] {
         if !pt[0].is_finite() || !pt[1].is_finite() {
             continue;
         }

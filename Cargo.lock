@@ -286,7 +286,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "benkyou"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "chrono",
@@ -299,7 +299,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
- "wasm-bindgen-futures",
  "web-sys",
 ]
 
@@ -2920,26 +2919,24 @@ dependencies = [
 
 [[package]]
 name = "kanji-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "flate2",
  "fsrs",
  "getrandom 0.4.4",
- "js-sys",
  "kurbo",
  "postcard",
  "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.25",
- "wasm-bindgen",
  "web-sys",
 ]
 
 [[package]]
 name = "kanji-data-builder"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "flate2",

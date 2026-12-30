@@ -132,10 +132,6 @@ pub fn romaji_to_hiragana(input: &str) -> String {
     out
 }
 
-pub fn romaji_to_katakana(input: &str) -> String {
-    hiragana_to_katakana(&romaji_to_hiragana(input))
-}
-
 pub fn hiragana_to_katakana(s: &str) -> String {
     s.chars()
         .map(|c| {

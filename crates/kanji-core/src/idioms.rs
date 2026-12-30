@@ -232,13 +232,7 @@ pub const IDIOM_BANK: &[IdiomEntry] = &[
     idm("yoj_46", IdiomKind::Yojijukugo, JlptLevel::N1, "公明正大", "こうめいせいだい", "fair, open, and aboveboard", "選考は＿＿な基準のもとで行う。", "Selection will be conducted under fair, transparent criteria.", "首尾一貫", "公明正大 = impartial, transparent, and upright."),
 ];
 
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+use crate::splitmix64;
 
 /// Builds a deterministic, JLPT-scoped 4-choice idiom drill set (`慣用句` & `四字熟語`).
 /// N5 learners safely receive foundational N4 items (`max_level.max(JlptLevel::N4)`).
@@ -258,34 +252,19 @@ pub fn build_idiom_drill_adaptive(
         max_level
     };
     let mut rng = seed ^ 0xA5A5_5A5A_7F31_C903;
-    let pool: Vec<&IdiomEntry> = IDIOM_BANK
-        .iter()
-        .filter(|e| e.level <= effective_max)
-        .collect();
-    if pool.is_empty() {
-        return Vec::new();
-    }
+    let (picked, pool) = crate::rank_adaptive_bank(
+        IDIOM_BANK,
+        effective_max,
+        &mut rng,
+        count,
+        weakness,
+        |e| e.level,
+        |e| e.kind.code(),
+    );
 
-    let mut ranked: Vec<(u32, u64, &IdiomEntry)> = pool
-        .iter()
-        .copied()
-        .map(|e| {
-            let w = weakness.get(e.kind.code()).copied().unwrap_or(0);
-            let jitter = splitmix64(&mut rng);
-            let bucket = if w > 0 && (jitter % 10) < (w.min(6) as u64 + 2) {
-                0
-            } else {
-                1
-            };
-            (bucket, jitter, e)
-        })
-        .collect();
-    ranked.sort_by_key(|(bucket, jitter, _)| (*bucket, *jitter));
-
-    ranked
+    picked
         .into_iter()
-        .take(count.min(pool.len()))
-        .map(|(_, _, e)| {
+        .map(|e| {
             let mut opts: Vec<String> = Vec::with_capacity(4);
             opts.push(e.expression.to_string());
             if e.near_miss != e.expression {
@@ -314,18 +293,15 @@ pub fn build_idiom_drill_adaptive(
                     opts.push(cand.expression.to_string());
                 }
             }
-            let mut order = [0usize, 1, 2, 3];
-            for i in (1..4).rev() {
-                let j = (splitmix64(&mut rng) as usize) % (i + 1);
-                order.swap(i, j);
-            }
-            let choices = [
-                opts[order[0]].clone(),
-                opts[order[1]].clone(),
-                opts[order[2]].clone(),
-                opts[order[3]].clone(),
-            ];
-            let correct_index = order.iter().position(|&k| k == 0).unwrap_or(0);
+            let (choices, correct_index) = crate::shuffle_4_choices(
+                [
+                    opts[0].clone(),
+                    opts[1].clone(),
+                    opts[2].clone(),
+                    opts[3].clone(),
+                ],
+                &mut rng,
+            );
             IdiomPrompt {
                 id: e.id,
                 kind: e.kind,

@@ -202,13 +202,7 @@ pub const MIMETIC_BANK: &[MimeticEntry] = &[
     m("mim_84", MimeticKind::Gijougo, JlptLevel::N1, "うっとり", "entranced, enchanted", "美しい演奏に＿＿聴き入った。", "I listened entranced to the gorgeous performance.", "げんなり", "うっとり = dreamily absorbed in beauty or music."),
 ];
 
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+use crate::splitmix64;
 
 /// Builds a deterministic, JLPT-scoped 4-choice onomatopoeia/mimetic drill set.
 /// N5 learners safely receive the foundational N4 set (`max_level.max(JlptLevel::N4)`).
@@ -228,34 +222,19 @@ pub fn build_mimetic_drill_adaptive(
         max_level
     };
     let mut rng = seed ^ 0x3C6E_F372_FE94_F82B;
-    let pool: Vec<&MimeticEntry> = MIMETIC_BANK
-        .iter()
-        .filter(|e| e.level <= effective_max)
-        .collect();
-    if pool.is_empty() {
-        return Vec::new();
-    }
+    let (picked, pool) = crate::rank_adaptive_bank(
+        MIMETIC_BANK,
+        effective_max,
+        &mut rng,
+        count,
+        weakness,
+        |e| e.level,
+        |e| e.kind.code(),
+    );
 
-    let mut ranked: Vec<(u32, u64, &MimeticEntry)> = pool
-        .iter()
-        .copied()
-        .map(|e| {
-            let w = weakness.get(e.kind.code()).copied().unwrap_or(0);
-            let jitter = splitmix64(&mut rng);
-            let bucket = if w > 0 && (jitter % 10) < (w.min(6) as u64 + 2) {
-                0
-            } else {
-                1
-            };
-            (bucket, jitter, e)
-        })
-        .collect();
-    ranked.sort_by_key(|(bucket, jitter, _)| (*bucket, *jitter));
-
-    ranked
+    picked
         .into_iter()
-        .take(count.min(pool.len()))
-        .map(|(_, _, e)| {
+        .map(|e| {
             let mut opts: Vec<String> = Vec::with_capacity(4);
             opts.push(e.word.to_string());
             if e.near_miss != e.word {
@@ -285,19 +264,15 @@ pub fn build_mimetic_drill_adaptive(
                     opts.push(cand.word.to_string());
                 }
             }
-            // Shuffle 4 options and track the correct index.
-            let mut order = [0usize, 1, 2, 3];
-            for i in (1..4).rev() {
-                let j = (splitmix64(&mut rng) as usize) % (i + 1);
-                order.swap(i, j);
-            }
-            let choices = [
-                opts[order[0]].clone(),
-                opts[order[1]].clone(),
-                opts[order[2]].clone(),
-                opts[order[3]].clone(),
-            ];
-            let correct_index = order.iter().position(|&k| k == 0).unwrap_or(0);
+            let (choices, correct_index) = crate::shuffle_4_choices(
+                [
+                    opts[0].clone(),
+                    opts[1].clone(),
+                    opts[2].clone(),
+                    opts[3].clone(),
+                ],
+                &mut rng,
+            );
             MimeticPrompt {
                 id: e.id,
                 kind: e.kind,

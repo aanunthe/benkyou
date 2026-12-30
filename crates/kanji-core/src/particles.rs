@@ -211,14 +211,6 @@ pub const PARTICLE_BANK: &[ParticleEntry] = &[
     ptc("ptc_96", ParticleKind::DiscourseConnector, JlptLevel::N1, "かといって", ["それゆえ", "ならびに", "および"], "even so / that doesn't mean", "今の仕事は厳しい。＿＿、すぐに辞める決心もつかない。", "My current job is tough. Still, that doesn't mean I can bring myself to quit right away.", "かといって resists jumping to the opposite extreme suggested by the first sentence."),
 ];
 
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
 /// Builds a deterministic, strictly JLPT-scoped 4-choice particle & connector drill set.
 /// Silently prioritizes weaker categories (`particle_case`, `particle_clause`, `particle_discourse`).
 pub fn build_particle_drill_adaptive(
@@ -227,56 +219,28 @@ pub fn build_particle_drill_adaptive(
     count: usize,
     weakness: &BTreeMap<String, u32>,
 ) -> Vec<ParticlePrompt> {
-    if count == 0 {
-        return Vec::new();
-    }
     let mut rng = seed ^ 0x51A9_C3D7_2B4E_8F01;
-    let pool: Vec<&ParticleEntry> = PARTICLE_BANK
-        .iter()
-        .filter(|e| e.level <= max_level)
-        .collect();
-    if pool.is_empty() {
-        return Vec::new();
-    }
-
-    let mut ranked: Vec<(u32, u64, &ParticleEntry)> = pool
-        .iter()
-        .copied()
-        .map(|e| {
-            let w = weakness.get(e.kind.code()).copied().unwrap_or(0);
-            let jitter = splitmix64(&mut rng);
-            let bucket = if w > 0 && (jitter % 10) < (w.min(6) as u64 + 2) {
-                0
-            } else {
-                1
-            };
-            (bucket, jitter, e)
-        })
-        .collect();
-    ranked.sort_by_key(|(bucket, jitter, _)| (*bucket, *jitter));
-
-    ranked
+    let (picked, _) = crate::rank_adaptive_bank(
+        PARTICLE_BANK,
+        max_level,
+        &mut rng,
+        count,
+        weakness,
+        |e| e.level,
+        |e| e.kind.code(),
+    );
+    picked
         .into_iter()
-        .take(count.min(pool.len()))
-        .map(|(_, _, e)| {
-            let opts = [
-                e.expected,
-                e.distractors[0],
-                e.distractors[1],
-                e.distractors[2],
-            ];
-            let mut order = [0usize, 1, 2, 3];
-            for i in (1..4).rev() {
-                let j = (splitmix64(&mut rng) as usize) % (i + 1);
-                order.swap(i, j);
-            }
-            let choices = [
-                opts[order[0]].to_string(),
-                opts[order[1]].to_string(),
-                opts[order[2]].to_string(),
-                opts[order[3]].to_string(),
-            ];
-            let correct_index = order.iter().position(|&k| k == 0).unwrap_or(0);
+        .map(|e| {
+            let (choices, correct_index) = crate::shuffle_4_choices(
+                [
+                    e.expected.to_string(),
+                    e.distractors[0].to_string(),
+                    e.distractors[1].to_string(),
+                    e.distractors[2].to_string(),
+                ],
+                &mut rng,
+            );
             ParticlePrompt {
                 id: e.id,
                 kind: e.kind,
