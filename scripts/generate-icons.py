@@ -224,6 +224,23 @@ def main() -> None:
     write_text(android_res / "drawable/ic_launcher_foreground.xml", fg_xml)
     write_text(android_res / "mipmap-anydpi-v26/ic_launcher.xml", adaptive_xml)
 
+    # 2b. Android monochrome notification status icon (24dp viewport, 18dp centered white 勉)
+    stat_ops = transform_ops(ops, ext, 24.0, 18.0)
+    stat_d = ops_to_svg_d(stat_ops)
+    stat_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="24dp"\n'
+        '    android:height="24dp"\n'
+        '    android:viewportWidth="24"\n'
+        '    android:viewportHeight="24">\n'
+        "    <path\n"
+        '        android:fillColor="#FFFFFF"\n'
+        f'        android:pathData="{stat_d}" />\n'
+        "</vector>\n"
+    )
+    write_text(REPO_ROOT / "packaging/android/res/drawable/ic_stat_benkyou.xml", stat_xml)
+
     for density, px in [
         ("mdpi", 48),
         ("hdpi", 72),

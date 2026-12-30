@@ -17,12 +17,14 @@ pub mod particles;
 pub mod planner;
 pub mod radicals;
 pub mod reading;
+pub mod reminders;
 pub mod romaji;
 pub mod sentence_order;
 pub mod session;
 pub mod srs;
 pub mod storage;
 pub mod stroke;
+pub mod word_widget;
 
 pub use adaptive::{
     build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet, pick_recall_angle,
@@ -78,9 +80,15 @@ pub use reading::{
     build_reading_drill, tokenize_passage, GlossToken, ReadingPassage, ReadingPrompt,
     READING_PASSAGES,
 };
+pub use reminders::{
+    build_native_reminder_payload, NativeReminderMessage, NativeReminderPayload,
+    NativeReminderSlot, ReminderSettings, ReminderSlot, ALL_WEEKDAYS_MASK, CHEERING_MESSAGES,
+    MAX_REMINDER_SLOTS,
+};
 pub use romaji::{
-    hiragana_to_katakana, katakana_to_hiragana, normalize_reading, reading_matches,
-    reading_matches_any, romaji_to_hiragana, romaji_to_katakana,
+    clean_kana_reading, hiragana_to_katakana, kana_to_romaji, katakana_to_hiragana,
+    normalize_reading, reading_matches, reading_matches_any, romaji_to_hiragana,
+    romaji_to_katakana,
 };
 pub use sentence_order::{build_sentence_order_puzzle, SentenceOrderPuzzle};
 pub use session::{
@@ -96,4 +104,8 @@ pub use storage::{InMemoryUserStore, StorageError, UserStore};
 pub use stroke::{
     evaluate_stroke, resample_stroke, resample_user_polyline, ResampledStroke, StrokeErrorKind,
     StrokeEvaluation, StrokeShapeClass,
+};
+pub use word_widget::{
+    active_unlocked_level, build_word_of_day_pool, pick_word_for_time, rotation_slot_4h,
+    WidgetPoolPayload, WordOfDayEntry, WIDGET_POOL_SCHEMA_VERSION, WIDGET_ROTATION_HOURS,
 };

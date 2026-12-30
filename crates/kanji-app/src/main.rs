@@ -36,9 +36,43 @@ fn App() -> Element {
                         state.load_error.set(Some(err));
                     }
                 }
+                state.sync_widget_pool();
+                state.sync_native_reminders();
+                if let Some(item_id) = platform::consume_pending_open_item_id() {
+                    state.open_word_item(item_id);
+                }
             }
             Err(err) => {
                 state.load_error.set(Some(err));
+            }
+        }
+    });
+
+    // When returning to Benkyou on Android from a home-screen widget tap, open that word immediately.
+    #[cfg(target_os = "android")]
+    use_future(move || async move {
+        loop {
+            let eval = document::eval(
+                r#"
+return await new Promise((resolve) => {
+  const finish = () => {
+    document.removeEventListener("visibilitychange", onVis);
+    window.removeEventListener("focus", finish);
+    resolve(true);
+  };
+  const onVis = () => {
+    if (!document.hidden) finish();
+  };
+  document.addEventListener("visibilitychange", onVis);
+  window.addEventListener("focus", finish, { once: true });
+});
+"#,
+            );
+            if eval.await.is_err() {
+                break;
+            }
+            if let Some(item_id) = platform::consume_pending_open_item_id() {
+                state.open_word_item(item_id);
             }
         }
     });

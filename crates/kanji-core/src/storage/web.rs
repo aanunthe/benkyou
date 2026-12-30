@@ -3,6 +3,7 @@ use crate::backup::{BackupSnapshot, BACKUP_SCHEMA_VERSION};
 use crate::exam::ExamAttemptRecord;
 use crate::model::{CurriculumStage, ThemeMode};
 use crate::planner::CertificationPlan;
+use crate::reminders::ReminderSettings;
 use crate::srs::{CardProgress, ProgressSnapshot, ReviewLogEntry};
 use crate::storage::{InMemoryUserStore, StorageError, UserStore};
 use chrono::Utc;
@@ -44,6 +45,7 @@ impl WebUserStore {
             exam_records: self.inner.load_exam_records()?,
             exam_unlocked_stages: unlocked,
             adaptive_profile: self.inner.load_adaptive_profile()?,
+            reminders: self.inner.load_reminders()?,
         };
         let raw = serde_json::to_string(&backup)?;
         write_local_storage(STORAGE_KEY, &raw)
@@ -86,6 +88,20 @@ impl UserStore for WebUserStore {
 
     fn save_plan(&mut self, plan: &CertificationPlan) -> Result<(), StorageError> {
         self.inner.save_plan(plan)?;
+        self.persist()
+    }
+
+    fn clear_plan(&mut self) -> Result<(), StorageError> {
+        self.inner.clear_plan()?;
+        self.persist()
+    }
+
+    fn load_reminders(&self) -> Result<ReminderSettings, StorageError> {
+        self.inner.load_reminders()
+    }
+
+    fn save_reminders(&mut self, settings: &ReminderSettings) -> Result<(), StorageError> {
+        self.inner.save_reminders(settings)?;
         self.persist()
     }
 

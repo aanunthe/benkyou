@@ -137,6 +137,9 @@ def verify_apk(apk_path: str) -> None:
             "res/drawable/ic_launcher_background.xml",
             "res/drawable/ic_launcher_foreground.xml",
             "res/mipmap-xxxhdpi-v4/ic_launcher.png",
+            "res/layout/widget_word_of_day.xml",
+            "res/xml/word_of_day_widget_info.xml",
+            "res/drawable/ic_stat_benkyou.xml",
         ]
         missing = [r for r in required if r not in names]
         if missing:

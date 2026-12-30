@@ -2,6 +2,7 @@ use crate::adaptive::AdaptiveProfile;
 use crate::exam::ExamAttemptRecord;
 use crate::model::{CurriculumStage, ThemeMode};
 use crate::planner::CertificationPlan;
+use crate::reminders::ReminderSettings;
 use crate::srs::{CardProgress, ReviewLogEntry};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,8 @@ pub struct BackupSnapshot {
     pub exam_unlocked_stages: Vec<CurriculumStage>,
     #[serde(default)]
     pub adaptive_profile: AdaptiveProfile,
+    #[serde(default)]
+    pub reminders: ReminderSettings,
 }
 
 impl BackupSnapshot {
@@ -104,6 +107,9 @@ impl BackupSnapshot {
                 )));
             }
         }
+        self.reminders
+            .validate()
+            .map_err(BackupError::Validation)?;
         Ok(())
     }
 }

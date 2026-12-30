@@ -8,6 +8,7 @@ use crate::backup::BackupSnapshot;
 use crate::exam::ExamAttemptRecord;
 use crate::model::{CurriculumStage, ThemeMode};
 use crate::planner::CertificationPlan;
+use crate::reminders::ReminderSettings;
 use crate::srs::{CardKey, CardProgress, ProgressSnapshot, ReviewLogEntry};
 use chrono::Utc;
 use std::collections::{HashMap, HashSet};
@@ -25,6 +26,10 @@ pub enum StorageError {
 pub trait UserStore {
     fn load_plan(&self) -> Result<Option<CertificationPlan>, StorageError>;
     fn save_plan(&mut self, plan: &CertificationPlan) -> Result<(), StorageError>;
+    fn clear_plan(&mut self) -> Result<(), StorageError>;
+
+    fn load_reminders(&self) -> Result<ReminderSettings, StorageError>;
+    fn save_reminders(&mut self, settings: &ReminderSettings) -> Result<(), StorageError>;
 
     fn load_theme(&self) -> Result<ThemeMode, StorageError>;
     fn save_theme(&mut self, theme: ThemeMode) -> Result<(), StorageError>;
@@ -63,6 +68,7 @@ pub trait UserStore {
             exam_records: self.load_exam_records()?,
             exam_unlocked_stages: unlocked,
             adaptive_profile: self.load_adaptive_profile()?,
+            reminders: self.load_reminders()?,
         })
     }
 
@@ -73,6 +79,7 @@ pub trait UserStore {
 #[derive(Debug, Default, Clone)]
 pub struct InMemoryUserStore {
     plan: Option<CertificationPlan>,
+    reminders: ReminderSettings,
     theme: ThemeMode,
     adaptive_profile: AdaptiveProfile,
     cards: HashMap<CardKey, CardProgress>,
@@ -88,6 +95,20 @@ impl UserStore for InMemoryUserStore {
 
     fn save_plan(&mut self, plan: &CertificationPlan) -> Result<(), StorageError> {
         self.plan = Some(plan.clone());
+        Ok(())
+    }
+
+    fn clear_plan(&mut self) -> Result<(), StorageError> {
+        self.plan = None;
+        Ok(())
+    }
+
+    fn load_reminders(&self) -> Result<ReminderSettings, StorageError> {
+        Ok(self.reminders.clone())
+    }
+
+    fn save_reminders(&mut self, settings: &ReminderSettings) -> Result<(), StorageError> {
+        self.reminders = settings.clone();
         Ok(())
     }
 
@@ -157,6 +178,7 @@ impl UserStore for InMemoryUserStore {
 
     fn import_backup(&mut self, backup: &BackupSnapshot) -> Result<(), StorageError> {
         self.plan = backup.plan.clone();
+        self.reminders = backup.reminders.clone();
         self.theme = backup.theme;
         self.adaptive_profile = backup.adaptive_profile.clone();
         self.cards = backup.cards.iter().cloned().map(|c| (c.key, c)).collect();

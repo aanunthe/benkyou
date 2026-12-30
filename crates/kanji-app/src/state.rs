@@ -1,10 +1,11 @@
 use crate::platform;
-use chrono::{Duration, Utc};
+use chrono::{Duration, NaiveDate, Utc};
 use dioxus::prelude::*;
 use kanji_core::{
-    AdaptiveProfile, BackupSnapshot, CardKey, CardProgress, CurriculumCache, CurriculumManifest,
-    CurriculumStage, DailySessionPlan, ItemId, JlptLevel, ProgressSnapshot, ReviewRating,
-    SkillTrack, SrsEngine, StudyItem, UserStore,
+    active_unlocked_level, build_native_reminder_payload, build_word_of_day_pool,
+    AdaptiveProfile, BackupSnapshot, CardKey, CardProgress, CertificationPlan, CurriculumCache,
+    CurriculumManifest, CurriculumStage, DailySessionPlan, ItemId, JlptLevel, ProgressSnapshot,
+    ReminderSettings, ReviewRating, SkillTrack, StudyItem, SrsEngine, UserStore,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -50,6 +51,8 @@ pub struct AppState {
     pub snapshot: Signal<ProgressSnapshot>,
     /// Silent background timing & fluency profile (never displayed as a plan).
     pub adaptive: Signal<AdaptiveProfile>,
+    pub plan: Signal<Option<CertificationPlan>>,
+    pub reminders: Signal<ReminderSettings>,
     pub route: Signal<AppRoute>,
     pub selected_level: Signal<JlptLevel>,
     pub active_session: Signal<Option<DailySessionPlan>>,
@@ -63,6 +66,8 @@ impl AppState {
         let store_box = platform::open_user_store();
         let initial_snapshot = store_box.load_snapshot().unwrap_or_default();
         let initial_adaptive = store_box.load_adaptive_profile().unwrap_or_default();
+        let initial_plan = store_box.load_plan().unwrap_or(None);
+        let initial_reminders = store_box.load_reminders().unwrap_or_default();
 
         Self {
             manifest: use_signal(|| None),
@@ -71,6 +76,8 @@ impl AppState {
             loading_level: use_signal(|| None),
             snapshot: use_signal(|| initial_snapshot),
             adaptive: use_signal(|| initial_adaptive),
+            plan: use_signal(|| initial_plan),
+            reminders: use_signal(|| initial_reminders),
             route: use_signal(|| AppRoute::Dashboard),
             selected_level: use_signal(|| JlptLevel::N5),
             active_session: use_signal(|| None),
@@ -215,6 +222,11 @@ impl AppState {
             next_adaptive.clear_confusable_item(item_id);
         }
 
+        let prev_level = self.manifest.read().as_ref().map(|m| {
+            let snap = self.snapshot.read();
+            active_unlocked_level(m, &snap, now)
+        });
+
         let store_rc = self.store.read().clone();
         {
             let mut st = store_rc.borrow_mut();
@@ -227,6 +239,15 @@ impl AppState {
         }
         self.snapshot.write().cards.insert(key, updated);
         self.adaptive.set(next_adaptive);
+
+        let next_level = self.manifest.read().as_ref().map(|m| {
+            let snap = self.snapshot.read();
+            active_unlocked_level(m, &snap, now)
+        });
+        if prev_level != next_level {
+            self.sync_widget_pool();
+            self.sync_native_reminders();
+        }
     }
 
     /// Feeds offline conjugation, transitivity, or keigo drill timing & accuracy
@@ -294,8 +315,130 @@ impl AppState {
             .load_snapshot()
             .map_err(|e| e.to_string())?;
         self.adaptive.set(snap.adaptive_profile);
+        self.plan.set(snap.plan);
+        self.reminders.set(snap.reminders);
         self.snapshot.set(new_snapshot);
+        self.sync_widget_pool();
+        self.sync_native_reminders();
         self.route.set(AppRoute::Dashboard);
         Ok(())
+    }
+
+    pub fn update_exam_date(&mut self, date: Option<NaiveDate>) -> Result<(), String> {
+        let store_rc = self.store.read().clone();
+        match date {
+            Some(target_date) => {
+                let now = Utc::now();
+                let active_level = self
+                    .manifest
+                    .read()
+                    .as_ref()
+                    .map(|m| active_unlocked_level(m, &self.snapshot.read(), now))
+                    .unwrap_or(JlptLevel::N5);
+                let mut next_plan = self
+                    .plan
+                    .read()
+                    .clone()
+                    .unwrap_or_else(|| CertificationPlan::new(active_level, target_date, now));
+                next_plan.target_date = target_date;
+                next_plan.target_level = active_level;
+                store_rc
+                    .borrow_mut()
+                    .save_plan(&next_plan)
+                    .map_err(|e| e.to_string())?;
+                self.plan.set(Some(next_plan));
+            }
+            None => {
+                store_rc
+                    .borrow_mut()
+                    .clear_plan()
+                    .map_err(|e| e.to_string())?;
+                self.plan.set(None);
+            }
+        }
+        self.sync_native_reminders();
+        Ok(())
+    }
+
+    pub fn save_reminders(&mut self, settings: ReminderSettings) -> Result<(), String> {
+        settings.validate()?;
+        let store_rc = self.store.read().clone();
+        store_rc
+            .borrow_mut()
+            .save_reminders(&settings)
+            .map_err(|e| e.to_string())?;
+        self.reminders.set(settings);
+        self.sync_native_reminders();
+        Ok(())
+    }
+
+    pub fn sync_native_reminders(&self) {
+        let now = Utc::now();
+        let active_level = self
+            .manifest
+            .read()
+            .as_ref()
+            .map(|m| active_unlocked_level(m, &self.snapshot.read(), now))
+            .unwrap_or(JlptLevel::N5);
+        let exam_days_left = self
+            .plan
+            .read()
+            .as_ref()
+            .map(|p| (p.target_date - now.date_naive()).num_days());
+        let payload =
+            build_native_reminder_payload(&self.reminders.read(), active_level, exam_days_left);
+        platform::sync_native_reminders(&payload);
+    }
+
+    pub fn sync_widget_pool(&self) {
+        let Some(manifest) = self.manifest.read().clone() else {
+            return;
+        };
+        let snapshot = self.snapshot.read().clone();
+        let pool = build_word_of_day_pool(&manifest, &snapshot, Utc::now(), 240);
+        platform::sync_native_widget_pool(&pool);
+    }
+
+    /// Jumps straight to a specific word's Learn or Practice view (used by Word of the Day widget & card).
+    pub fn open_word_item(&mut self, item_id: ItemId) {
+        let entry_opt = self
+            .manifest
+            .read()
+            .as_ref()
+            .and_then(|m| m.entry_by_id(item_id).cloned());
+        let Some(entry) = entry_opt else {
+            self.route.set(AppRoute::Dashboard);
+            return;
+        };
+        self.ensure_pack_async(entry.stage.level());
+        self.active_session.set(None);
+
+        let now = Utc::now();
+        let target_route = {
+            let snap = self.snapshot.read();
+            let primary_key = CardKey::new(item_id, entry.primary_track());
+            let writing_key = CardKey::new(item_id, SkillTrack::Writing);
+            let has_primary = snap.cards.contains_key(&primary_key);
+            let has_writing = snap.cards.contains_key(&writing_key);
+            if has_writing && snap.cards.get(&writing_key).is_some_and(|c| c.is_due(now)) {
+                AppRoute::Practice {
+                    single_item: Some((item_id, SkillTrack::Writing)),
+                }
+            } else if has_primary {
+                AppRoute::Practice {
+                    single_item: Some((item_id, entry.primary_track())),
+                }
+            } else if has_writing {
+                AppRoute::Practice {
+                    single_item: Some((item_id, SkillTrack::Writing)),
+                }
+            } else {
+                AppRoute::Learn {
+                    item_id,
+                    in_session: false,
+                }
+            }
+        };
+        self.route.set(target_route);
     }
 }

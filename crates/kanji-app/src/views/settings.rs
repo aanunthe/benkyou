@@ -1,6 +1,21 @@
 use crate::platform;
 use crate::state::AppState;
+use chrono::{NaiveDate, Utc};
 use dioxus::prelude::*;
+use kanji_core::{upcoming_jlpt_dates, ALL_WEEKDAYS_MASK, MAX_REMINDER_SLOTS};
+
+const DAY_LABELS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
+
+fn parse_hhmm(raw: &str) -> Option<(u8, u8)> {
+    let (h, m) = raw.trim().split_once(':')?;
+    let hour: u8 = h.parse().ok()?;
+    let minute: u8 = m.parse().ok()?;
+    if hour <= 23 && minute <= 59 {
+        Some((hour, minute))
+    } else {
+        None
+    }
+}
 
 #[component]
 pub fn SettingsView(mut state: AppState) -> Element {
@@ -8,13 +23,262 @@ pub fn SettingsView(mut state: AppState) -> Element {
     let mut backup_json_text = use_signal(String::new);
     let mut backup_notice = use_signal(|| Option::<(String, bool)>::None);
     let mut licenses_open = use_signal(|| false);
+    let mut reminder_notice = use_signal(|| Option::<(String, bool)>::None);
+    let mut exam_notice = use_signal(|| Option::<(String, bool)>::None);
+
+    let initial_date_str = state
+        .plan
+        .read()
+        .as_ref()
+        .map(|p| p.target_date.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    let mut date_input = use_signal(move || initial_date_str);
 
     let manifest_opt = state.manifest.read().clone();
+    let reminders = state.reminders.read().clone();
+    let current_plan = state.plan.read().clone();
+    let today = Utc::now().date_naive();
+    let quick_dates = upcoming_jlpt_dates(today, 2);
+    let native_notify = platform::supports_native_notifications();
 
     rsx! {
         div { class: "stack-md",
             section { class: "section",
                 h1 { class: "page-title", "Settings" }
+            }
+
+            // Offline practice reminders (casual cheering copy, freely removable)
+            section { class: "section stack-sm",
+                div { class: "row-between",
+                    h2 { class: "section-heading", "Practice reminders" }
+                    button {
+                        r#type: "button",
+                        class: if reminders.enabled { "btn btn-primary" } else { "btn" },
+                        style: "min-height: 36px; padding: 6px 12px; font-size: 0.82rem;",
+                        onclick: move |_| {
+                            let mut next = state.reminders.read().clone();
+                            next.enabled = !next.enabled;
+                            match state.save_reminders(next) {
+                                Ok(()) => {
+                                    let msg = if state.reminders.read().enabled {
+                                        "Reminders turned on."
+                                    } else {
+                                        "Reminders turned off."
+                                    };
+                                    reminder_notice.set(Some((msg.into(), false)));
+                                }
+                                Err(err) => reminder_notice.set(Some((err, true))),
+                            }
+                        },
+                        if reminders.enabled { "On" } else { "Off" }
+                    }
+                }
+                p { class: "caption muted", style: "margin: 0;",
+                    if native_notify {
+                        "Casual offline reminders scheduled right on your device. Add or remove times anytime."
+                    } else {
+                        "Save your reminder schedule here — notifications run natively on Android and iOS."
+                    }
+                }
+
+                if reminders.slots.is_empty() {
+                    p { class: "caption quiet", style: "margin: 0;",
+                        "No reminder times set."
+                    }
+                } else {
+                    div { class: "stack-xs",
+                        for slot in &reminders.slots {
+                            {
+                                let slot_id = slot.id;
+                                let time_val = slot.format_hhmm();
+                                let mask = slot.weekdays_mask;
+                                rsx! {
+                                    div { key: "{slot_id}", class: "reminder-row",
+                                        div { class: "row-between",
+                                            input {
+                                                r#type: "time",
+                                                class: "time-input tabular",
+                                                value: "{time_val}",
+                                                "aria-label": "Reminder time",
+                                                onchange: move |e| {
+                                                    if let Some((h, m)) = parse_hhmm(&e.value()) {
+                                                        let mut next = state.reminders.read().clone();
+                                                        next.update_slot_time(slot_id, h, m);
+                                                        if let Err(err) = state.save_reminders(next) {
+                                                            reminder_notice.set(Some((err, true)));
+                                                        } else {
+                                                            reminder_notice.set(Some(("Reminder updated.".into(), false)));
+                                                        }
+                                                    }
+                                                },
+                                            }
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-text",
+                                                onclick: move |_| {
+                                                    let mut next = state.reminders.read().clone();
+                                                    next.remove_slot(slot_id);
+                                                    if let Err(err) = state.save_reminders(next) {
+                                                        reminder_notice.set(Some((err, true)));
+                                                    } else {
+                                                        reminder_notice.set(Some(("Reminder removed.".into(), false)));
+                                                    }
+                                                },
+                                                "Remove"
+                                            }
+                                        }
+                                        div { class: "day-pills",
+                                            for (day_idx, label) in DAY_LABELS.iter().enumerate() {
+                                                {
+                                                    let active = (mask & (1u8 << day_idx)) != 0;
+                                                    rsx! {
+                                                        button {
+                                                            key: "{slot_id}-{day_idx}",
+                                                            r#type: "button",
+                                                            class: if active { "day-pill active" } else { "day-pill" },
+                                                            "aria-pressed": if active { "true" } else { "false" },
+                                                            onclick: move |_| {
+                                                                let mut next = state.reminders.read().clone();
+                                                                next.toggle_slot_day(slot_id, day_idx);
+                                                                if let Err(err) = state.save_reminders(next) {
+                                                                    reminder_notice.set(Some((err, true)));
+                                                                }
+                                                            },
+                                                            "{label}"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                button {
+                    r#type: "button",
+                    class: "btn",
+                    style: "align-self: flex-start;",
+                    disabled: reminders.slots.len() >= MAX_REMINDER_SLOTS,
+                    onclick: move |_| {
+                        let mut next = state.reminders.read().clone();
+                        let default_hour = match next.slots.len() {
+                            0 => 19,
+                            1 => 8,
+                            _ => 12,
+                        };
+                        if next.add_slot(default_hour, 30, ALL_WEEKDAYS_MASK) {
+                            match state.save_reminders(next) {
+                                Ok(()) => reminder_notice.set(Some(("Reminder added.".into(), false))),
+                                Err(err) => reminder_notice.set(Some((err, true))),
+                            }
+                        }
+                    },
+                    "+ Add reminder"
+                }
+
+                if let Some((msg, is_err)) = reminder_notice.read().as_ref() {
+                    div {
+                        class: if *is_err { "notice error" } else { "notice ok" },
+                        "{msg}"
+                    }
+                }
+            }
+
+            // Target JLPT exam date (freely updatable anytime; no visible plan clutter)
+            section { class: "section stack-sm",
+                h2 { class: "section-heading", "JLPT exam date" }
+                p { class: "caption muted", style: "margin: 0;",
+                    "Optional target date. Update or clear it anytime — cheering reminders use it for a friendly countdown."
+                }
+                if let Some(plan) = current_plan.as_ref() {
+                    {
+                        let days_left = (plan.target_date - today).num_days();
+                        let status = if days_left > 1 {
+                            format!("Target: {} ({days_left} days left)", plan.target_date.format("%Y-%m-%d"))
+                        } else if days_left == 1 {
+                            format!("Target: {} (tomorrow!)", plan.target_date.format("%Y-%m-%d"))
+                        } else if days_left == 0 {
+                            format!("Target: {} (today — 頑張って!)", plan.target_date.format("%Y-%m-%d"))
+                        } else {
+                            format!("Target: {} (passed — update anytime)", plan.target_date.format("%Y-%m-%d"))
+                        };
+                        rsx! {
+                            div { class: "caption tabular", style: "color: var(--ink);", "{status}" }
+                        }
+                    }
+                }
+                div { class: "date-row",
+                    input {
+                        r#type: "date",
+                        class: "date-input tabular",
+                        value: "{date_input}",
+                        "aria-label": "JLPT exam date",
+                        oninput: move |e| date_input.set(e.value()),
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn btn-primary",
+                        onclick: move |_| {
+                            let raw = date_input.read().trim().to_string();
+                            match NaiveDate::parse_from_str(&raw, "%Y-%m-%d") {
+                                Ok(d) => match state.update_exam_date(Some(d)) {
+                                    Ok(()) => exam_notice.set(Some(("Exam date saved.".into(), false))),
+                                    Err(err) => exam_notice.set(Some((err, true))),
+                                },
+                                Err(_) => exam_notice.set(Some(("Pick a valid date (YYYY-MM-DD).".into(), true))),
+                            }
+                        },
+                        "Save date"
+                    }
+                    if current_plan.is_some() {
+                        button {
+                            r#type: "button",
+                            class: "btn",
+                            onclick: move |_| {
+                                match state.update_exam_date(None) {
+                                    Ok(()) => {
+                                        date_input.set(String::new());
+                                        exam_notice.set(Some(("Exam date cleared.".into(), false)));
+                                    }
+                                    Err(err) => exam_notice.set(Some((err, true))),
+                                }
+                            },
+                            "Clear"
+                        }
+                    }
+                }
+                div { class: "chip-row",
+                    for qd in quick_dates {
+                        {
+                            let qd_str = qd.format("%Y-%m-%d").to_string();
+                            let qd_label = qd.format("%b %d, %Y").to_string();
+                            rsx! {
+                                button {
+                                    key: "{qd_str}",
+                                    r#type: "button",
+                                    class: "filter-chip",
+                                    onclick: move |_| {
+                                        date_input.set(qd_str.clone());
+                                        match state.update_exam_date(Some(qd)) {
+                                            Ok(()) => exam_notice.set(Some((format!("Exam date set to {qd_str}."), false))),
+                                            Err(err) => exam_notice.set(Some((err, true))),
+                                        }
+                                    },
+                                    "{qd_label}"
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some((msg, is_err)) = exam_notice.read().as_ref() {
+                    div {
+                        class: if *is_err { "notice error" } else { "notice ok" },
+                        "{msg}"
+                    }
+                }
             }
 
             // Offline local JSON backup (zero network)
@@ -70,7 +334,16 @@ pub fn SettingsView(mut state: AppState) -> Element {
                         onclick: move |_| {
                             let raw = backup_json_text.read().clone();
                             match state.import_backup_json(&raw) {
-                                Ok(()) => backup_notice.set(Some(("Backup restored.".into(), false))),
+                                Ok(()) => {
+                                    let restored_date = state
+                                        .plan
+                                        .read()
+                                        .as_ref()
+                                        .map(|p| p.target_date.format("%Y-%m-%d").to_string())
+                                        .unwrap_or_default();
+                                    date_input.set(restored_date);
+                                    backup_notice.set(Some(("Backup restored.".into(), false)));
+                                }
                                 Err(err) => backup_notice.set(Some((format!("Could not restore backup: {err}"), true))),
                             }
                         },

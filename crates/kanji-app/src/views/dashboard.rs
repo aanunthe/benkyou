@@ -3,8 +3,9 @@ use crate::state::{AppRoute, AppState};
 use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
-    build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet, summarize_all_levels,
-    DailySessionPlan, JlptLevel, SessionCardKind, GATE_THRESHOLD,
+    build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet,
+    build_word_of_day_pool, pick_word_for_time, summarize_all_levels, CardKey, DailySessionPlan,
+    ItemId, JlptLevel, SessionCardKind, SkillTrack, GATE_THRESHOLD,
 };
 
 fn launch_session(mut state: AppState, session: DailySessionPlan, fallback_level: JlptLevel) {
@@ -29,7 +30,8 @@ fn launch_session(mut state: AppState, session: DailySessionPlan, fallback_level
 }
 
 #[component]
-pub fn DashboardView(state: AppState) -> Element {
+pub fn DashboardView(mut state: AppState) -> Element {
+    let mut wotd_offset = use_signal(|| 0usize);
     let manifest_opt = state.manifest.read().clone();
     let snapshot = state.snapshot.read().clone();
     let adaptive = state.adaptive.read().clone();
@@ -90,6 +92,21 @@ pub fn DashboardView(state: AppState) -> Element {
     let due_count = session_plan.quota.total_due_reviews;
     let retained_total: usize = level_rows.iter().map(|ls| ls.retained_count).sum();
     let in_progress_total: usize = level_rows.iter().map(|ls| ls.learning_count).sum();
+
+    let wotd_pool = build_word_of_day_pool(&manifest, &snapshot, now, 240);
+    let wotd_entry = pick_word_for_time(&wotd_pool.words, now, *wotd_offset.read()).cloned();
+    let wotd_learned = wotd_entry.as_ref().is_some_and(|w| {
+        let id = ItemId::new(w.item_id);
+        let track = if w.is_vocab {
+            SkillTrack::ContextReading
+        } else {
+            SkillTrack::Writing
+        };
+        snapshot.cards.contains_key(&CardKey::new(id, track))
+            || snapshot
+                .cards
+                .contains_key(&CardKey::new(id, SkillTrack::ContextReading))
+    });
 
     rsx! {
         div { class: "dash-grid",
@@ -169,6 +186,47 @@ pub fn DashboardView(state: AppState) -> Element {
                                 state.route.set(AppRoute::Reading);
                             },
                             "Reading"
+                        }
+                    }
+                }
+
+                if let Some(word) = wotd_entry {
+                    section { class: "section wotd-card",
+                        div { class: "row-between",
+                            span { class: "wotd-label",
+                                {format!("WORD OF THE DAY · {}", word.level)}
+                            }
+                            div { class: "wotd-meta",
+                                span { class: "caption quiet", "Rotates every 4h" }
+                                button {
+                                    r#type: "button",
+                                    class: "wotd-next-btn",
+                                    "aria-label": "Next word",
+                                    title: "Show another word",
+                                    onclick: move |e| {
+                                        e.stop_propagation();
+                                        let next = wotd_offset.read().wrapping_add(1);
+                                        wotd_offset.set(next);
+                                    },
+                                    "↻"
+                                }
+                            }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "wotd-body",
+                            onclick: move |_| {
+                                state.open_word_item(ItemId::new(word.item_id));
+                            },
+                            div { class: "wotd-word jp", lang: "ja", "{word.word}" }
+                            div { class: "wotd-reading",
+                                span { class: "jp", lang: "ja", "{word.kana}" }
+                                span { class: "muted", " · {word.romaji}" }
+                            }
+                            div { class: "wotd-meaning", "{word.english}" }
+                            div { class: "wotd-cta caption quiet",
+                                if wotd_learned { "Tap to practice →" } else { "Tap to learn →" }
+                            }
                         }
                     }
                 }

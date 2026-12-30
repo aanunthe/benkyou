@@ -383,3 +383,235 @@ fn match_1(c: char) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// Strips okurigana dots, affix hyphens, middle dots, and whitespace from a kana reading
+/// while preserving hiragana, katakana, and the prolonged vowel mark `ー`.
+pub fn clean_kana_reading(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{3000}' | '.' | '-' | '・'))
+        .collect()
+}
+
+/// Converts hiragana/katakana readings into lowercase Hepburn romaji.
+/// Handles digraphs, loanword pairs, sokuon (`っ`), syllabic `ん`, and `ー`.
+pub fn kana_to_romaji(input: &str) -> String {
+    let cleaned = katakana_to_hiragana(&clean_kana_reading(input));
+    let chars: Vec<char> = cleaned.chars().collect();
+    let mut out = String::with_capacity(chars.len() * 2);
+    let mut i = 0usize;
+    let mut pending_sokuon = false;
+
+    while i < chars.len() {
+        let c = chars[i];
+
+        if c == 'っ' {
+            pending_sokuon = true;
+            i += 1;
+            continue;
+        }
+
+        if c == 'ー' {
+            if let Some(last_v) = out
+                .chars()
+                .rev()
+                .find(|ch| matches!(ch, 'a' | 'i' | 'u' | 'e' | 'o'))
+            {
+                out.push(last_v);
+            }
+            pending_sokuon = false;
+            i += 1;
+            continue;
+        }
+
+        if c == 'ん' {
+            let next_is_vowel_or_y = chars
+                .get(i + 1)
+                .map(|&nx| {
+                    matches!(
+                        nx,
+                        'あ' | 'い' | 'う' | 'え' | 'お' | 'や' | 'ゆ' | 'よ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ'
+                    )
+                })
+                .unwrap_or(false);
+            out.push_str(if next_is_vowel_or_y { "n'" } else { "n" });
+            pending_sokuon = false;
+            i += 1;
+            continue;
+        }
+
+        let rom = if i + 1 < chars.len() {
+            kana_digraph(c, chars[i + 1])
+                .map(|s| (s, 2))
+                .or_else(|| kana_monograph(c).map(|s| (s, 1)))
+        } else {
+            kana_monograph(c).map(|s| (s, 1))
+        };
+
+        if let Some((syllable, consumed)) = rom {
+            if pending_sokuon {
+                if syllable.starts_with("ch") {
+                    out.push('t');
+                } else if let Some(first) = syllable.chars().next() {
+                    if !matches!(first, 'a' | 'i' | 'u' | 'e' | 'o') {
+                        out.push(first);
+                    }
+                }
+                pending_sokuon = false;
+            }
+            out.push_str(syllable);
+            i += consumed;
+        } else {
+            pending_sokuon = false;
+            out.push(c);
+            i += 1;
+        }
+    }
+
+    out
+}
+
+fn kana_digraph(a: char, b: char) -> Option<&'static str> {
+    let s = match (a, b) {
+        ('き', 'ゃ') => "kya",
+        ('き', 'ゅ') => "kyu",
+        ('き', 'ょ') => "kyo",
+        ('ぎ', 'ゃ') => "gya",
+        ('ぎ', 'ゅ') => "gyu",
+        ('ぎ', 'ょ') => "gyo",
+        ('し', 'ゃ') => "sha",
+        ('し', 'ゅ') => "shu",
+        ('し', 'ょ') => "sho",
+        ('し', 'ぇ') => "she",
+        ('じ', 'ゃ') | ('ぢ', 'ゃ') => "ja",
+        ('じ', 'ゅ') | ('ぢ', 'ゅ') => "ju",
+        ('じ', 'ょ') | ('ぢ', 'ょ') => "jo",
+        ('じ', 'ぇ') => "je",
+        ('ち', 'ゃ') => "cha",
+        ('ち', 'ゅ') => "chu",
+        ('ち', 'ょ') => "cho",
+        ('ち', 'ぇ') => "che",
+        ('に', 'ゃ') => "nya",
+        ('に', 'ゅ') => "nyu",
+        ('に', 'ょ') => "nyo",
+        ('ひ', 'ゃ') => "hya",
+        ('ひ', 'ゅ') => "hyu",
+        ('ひ', 'ょ') => "hyo",
+        ('び', 'ゃ') => "bya",
+        ('び', 'ゅ') => "byu",
+        ('び', 'ょ') => "byo",
+        ('ぴ', 'ゃ') => "pya",
+        ('ぴ', 'ゅ') => "pyu",
+        ('ぴ', 'ょ') => "pyo",
+        ('み', 'ゃ') => "mya",
+        ('み', 'ゅ') => "myu",
+        ('み', 'ょ') => "myo",
+        ('り', 'ゃ') => "rya",
+        ('り', 'ゅ') => "ryu",
+        ('り', 'ょ') => "ryo",
+        // Loanword digraphs
+        ('ふ', 'ぁ') => "fa",
+        ('ふ', 'ぃ') => "fi",
+        ('ふ', 'ぇ') => "fe",
+        ('ふ', 'ぉ') => "fo",
+        ('て', 'ぃ') => "ti",
+        ('で', 'ぃ') => "di",
+        ('て', 'ゅ') => "tyu",
+        ('で', 'ゅ') => "dyu",
+        ('と', 'ぅ') => "tu",
+        ('ど', 'ぅ') => "du",
+        ('う', 'ぃ') => "wi",
+        ('う', 'ぇ') => "we",
+        ('う', 'ぉ') => "wo",
+        ('ゔ', 'ぁ') => "va",
+        ('ゔ', 'ぃ') => "vi",
+        ('ゔ', 'ぇ') => "ve",
+        ('ゔ', 'ぉ') => "vo",
+        ('つ', 'ぁ') => "tsa",
+        ('つ', 'ぃ') => "tsi",
+        ('つ', 'ぇ') => "tse",
+        ('つ', 'ぉ') => "tso",
+        _ => return None,
+    };
+    Some(s)
+}
+
+fn kana_monograph(c: char) -> Option<&'static str> {
+    let s = match c {
+        'あ' | 'ぁ' => "a",
+        'い' | 'ぃ' => "i",
+        'う' | 'ぅ' => "u",
+        'え' | 'ぇ' => "e",
+        'お' | 'ぉ' => "o",
+        'か' | 'ゕ' => "ka",
+        'き' => "ki",
+        'く' => "ku",
+        'け' | 'ゖ' => "ke",
+        'こ' => "ko",
+        'が' => "ga",
+        'ぎ' => "gi",
+        'ぐ' => "gu",
+        'げ' => "ge",
+        'ご' => "go",
+        'さ' => "sa",
+        'し' => "shi",
+        'す' => "su",
+        'せ' => "se",
+        'そ' => "so",
+        'ざ' => "za",
+        'じ' => "ji",
+        'ず' => "zu",
+        'ぜ' => "ze",
+        'ぞ' => "zo",
+        'た' => "ta",
+        'ち' => "chi",
+        'つ' => "tsu",
+        'て' => "te",
+        'と' => "to",
+        'だ' => "da",
+        'ぢ' => "ji",
+        'づ' => "zu",
+        'で' => "de",
+        'ど' => "do",
+        'な' => "na",
+        'に' => "ni",
+        'ぬ' => "nu",
+        'ね' => "ne",
+        'の' => "no",
+        'は' => "ha",
+        'ひ' => "hi",
+        'ふ' => "fu",
+        'へ' => "he",
+        'ほ' => "ho",
+        'ば' => "ba",
+        'び' => "bi",
+        'ぶ' => "bu",
+        'べ' => "be",
+        'ぼ' => "bo",
+        'ぱ' => "pa",
+        'ぴ' => "pi",
+        'ぷ' => "pu",
+        'ぺ' => "pe",
+        'ぽ' => "po",
+        'ま' => "ma",
+        'み' => "mi",
+        'む' => "mu",
+        'め' => "me",
+        'も' => "mo",
+        'や' | 'ゃ' => "ya",
+        'ゆ' | 'ゅ' => "yu",
+        'よ' | 'ょ' => "yo",
+        'ら' => "ra",
+        'り' => "ri",
+        'る' => "ru",
+        'れ' => "re",
+        'ろ' => "ro",
+        'わ' | 'ゎ' => "wa",
+        'ゐ' => "wi",
+        'ゑ' => "we",
+        'を' => "o",
+        'ゔ' => "vu",
+        _ => return None,
+    };
+    Some(s)
+}

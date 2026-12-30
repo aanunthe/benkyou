@@ -242,6 +242,117 @@ pub fn trigger_json_download(_filename: &str, _json: &str) -> bool {
     false
 }
 
+/// Returns true on platforms that deliver offline OS-level local reminder notifications.
+pub fn supports_native_notifications() -> bool {
+    cfg!(any(target_os = "android", target_os = "ios"))
+}
+
+#[cfg(target_os = "android")]
+fn with_android_activity<R>(
+    f: impl FnOnce(&mut jni::JNIEnv<'_>, &jni::objects::JObject<'_>) -> Option<R>,
+) -> Option<R> {
+    let ctx = ndk_context::android_context();
+    if ctx.vm().is_null() || ctx.context().is_null() {
+        return None;
+    }
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+    let res = f(&mut env, &activity);
+    if res.is_none() {
+        let _ = env.exception_clear();
+    }
+    res
+}
+
+#[cfg(target_os = "ios")]
+unsafe extern "C" {
+    fn benkyou_ios_sync_reminders(json_utf8: *const std::ffi::c_char);
+}
+
+/// Synchronizes offline recurring reminder notifications with the OS scheduler.
+pub fn sync_native_reminders(payload: &kanji_core::NativeReminderPayload) {
+    let Ok(json) = serde_json::to_string(payload) else {
+        return;
+    };
+
+    #[cfg(target_os = "android")]
+    {
+        let enabled = payload.enabled;
+        let _ = with_android_activity(|env, activity| {
+            if enabled {
+                let _ = env.call_method(activity, "requestNotificationPermissionIfNeeded", "()V", &[]);
+                let _ = env.exception_clear();
+            }
+            let jjson = env.new_string(&json).ok()?;
+            let arg = jni::objects::JValue::Object(&jjson);
+            env.call_method(activity, "syncReminders", "(Ljava/lang/String;)V", &[arg])
+                .ok()?;
+            Some(())
+        });
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        if let Ok(c_json) = std::ffi::CString::new(json) {
+            unsafe {
+                benkyou_ios_sync_reminders(c_json.as_ptr());
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let _ = json;
+    }
+}
+
+/// Pushes the active JLPT level's 4-hour Word of the Day pool to the Android home-screen widget.
+pub fn sync_native_widget_pool(payload: &kanji_core::WidgetPoolPayload) {
+    let Ok(json) = serde_json::to_string(payload) else {
+        return;
+    };
+
+    #[cfg(target_os = "android")]
+    {
+        let _ = with_android_activity(|env, activity| {
+            let jjson = env.new_string(&json).ok()?;
+            let arg = jni::objects::JValue::Object(&jjson);
+            env.call_method(activity, "syncWidgetPool", "(Ljava/lang/String;)V", &[arg])
+                .ok()?;
+            Some(())
+        });
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = json;
+    }
+}
+
+/// Atomically consumes a pending item ID delivered when tapping the home-screen widget.
+pub fn consume_pending_open_item_id() -> Option<kanji_core::ItemId> {
+    #[cfg(target_os = "android")]
+    {
+        let raw = with_android_activity(|env, activity| {
+            env.call_method(activity, "consumePendingOpenItemId", "()I", &[])
+                .ok()?
+                .i()
+                .ok()
+        })?;
+        if raw >= 0 {
+            Some(kanji_core::ItemId::new(raw as u32))
+        } else {
+            None
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;

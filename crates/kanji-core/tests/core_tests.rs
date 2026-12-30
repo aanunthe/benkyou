@@ -2118,6 +2118,7 @@ fn all_wave6_drill_engines_smoke_and_invariants() {
         exam_records: Vec::new(),
         exam_unlocked_stages: Vec::new(),
         adaptive_profile: profile,
+        reminders: Default::default(),
     };
     let json = snap.export_json().expect("wave 6 backup export");
     let parsed = BackupSnapshot::import_json(&json).expect("wave 6 backup import");
@@ -2475,6 +2476,7 @@ fn year_long_fsrs_adaptive_simulation_and_convergence() {
             review_logs: res.logs.clone(),
             exam_records: Vec::new(),
             exam_unlocked_stages: Vec::new(),
+            reminders: Default::default(),
         };
         backup.validate().expect("simulated 365-day backup validates");
         let json = backup.export_json().expect("export JSON");
@@ -2801,4 +2803,182 @@ fn adverbs_correlative_and_degree_drill_tests() {
         boosted_hits > baseline_hits,
         "adverb weakness boost failed: boosted={boosted_hits} baseline={baseline_hits}"
     );
+}
+
+#[test]
+fn kana_to_romaji_hepburn_comprehensive() {
+    use kanji_core::{clean_kana_reading, kana_to_romaji};
+
+    assert_eq!(clean_kana_reading("た.べる"), "たべる");
+    assert_eq!(clean_kana_reading(" -ご・ "), "ご");
+    assert_eq!(kana_to_romaji("べんきょう"), "benkyou");
+    assert_eq!(kana_to_romaji("がっこう"), "gakkou");
+    assert_eq!(kana_to_romaji("た.べる"), "taberu");
+    assert_eq!(kana_to_romaji("きって"), "kitte");
+    assert_eq!(kana_to_romaji("まっちゃ"), "matcha");
+    assert_eq!(kana_to_romaji("ざっし"), "zasshi");
+    assert_eq!(kana_to_romaji("しんよう"), "shin'you");
+    assert_eq!(kana_to_romaji("けんい"), "ken'i");
+    assert_eq!(kana_to_romaji("コーヒー"), "koohii");
+    assert_eq!(kana_to_romaji("テーブル"), "teeburu");
+    assert_eq!(kana_to_romaji("パーティー"), "paatii");
+    assert_eq!(kana_to_romaji("しゃしん"), "shashin");
+    assert_eq!(kana_to_romaji("じゅぎょう"), "jugyou");
+    assert_eq!(kana_to_romaji("ふぁいる"), "fairu");
+    assert_eq!(kana_to_romaji("てぃーしゃつ"), "tiishatsu");
+    assert_eq!(kana_to_romaji("を"), "o");
+}
+
+#[test]
+fn reminder_settings_persistence_and_backup_round_trip() {
+    use chrono::NaiveDate;
+    use kanji_core::{
+        build_native_reminder_payload, BackupSnapshot, CertificationPlan, InMemoryUserStore,
+        JlptLevel, ReminderSettings, UserStore, ALL_WEEKDAYS_MASK, MAX_REMINDER_SLOTS,
+    };
+
+    let mut settings = ReminderSettings::default();
+    assert!(!settings.enabled);
+    assert_eq!(settings.slots.len(), 1);
+    assert!(settings.add_slot(8, 15, 0b001_1111));
+    settings.enabled = true;
+    settings.toggle_slot_day(1, 0);
+    assert!(!settings.slots[0].is_day_enabled(0));
+    // Toggling off the last remaining day is prevented.
+    let mut single_day = ReminderSettings::default();
+    single_day.slots[0].weekdays_mask = 0b000_0001;
+    single_day.toggle_slot_day(1, 0);
+    assert_eq!(single_day.slots[0].weekdays_mask, 0b000_0001);
+    // Max slot cap.
+    for i in 0..10 {
+        settings.add_slot((10 + i) % 24, 0, ALL_WEEKDAYS_MASK);
+    }
+    assert_eq!(settings.slots.len(), MAX_REMINDER_SLOTS);
+    settings.remove_slot(2);
+    assert_eq!(settings.slots.len(), MAX_REMINDER_SLOTS - 1);
+    assert!(settings.validate().is_ok());
+
+    // Payload with & without exam countdown.
+    let payload_no_exam = build_native_reminder_payload(&settings, JlptLevel::N5, None);
+    assert!(payload_no_exam.enabled);
+    assert_eq!(payload_no_exam.slots.len(), settings.slots.len());
+    let payload_with_exam = build_native_reminder_payload(&settings, JlptLevel::N4, Some(42));
+    assert_eq!(payload_with_exam.messages.len(), payload_no_exam.messages.len() + 3);
+    assert!(payload_with_exam
+        .messages
+        .iter()
+        .any(|m| m.title.contains("42 days until N4")));
+
+    // InMemory round-trip including clear_plan.
+    let mut mem = InMemoryUserStore::default();
+    let plan = CertificationPlan::new(
+        JlptLevel::N5,
+        NaiveDate::from_ymd_opt(2027, 7, 4).unwrap(),
+        Utc::now(),
+    );
+    mem.save_plan(&plan).unwrap();
+    mem.save_reminders(&settings).unwrap();
+    let exported = mem.export_backup().unwrap().export_json().unwrap();
+    let restored_snap = BackupSnapshot::import_json(&exported).unwrap();
+    assert_eq!(restored_snap.reminders, settings);
+    assert_eq!(restored_snap.plan.as_ref().unwrap().target_date, plan.target_date);
+    mem.clear_plan().unwrap();
+    assert!(mem.load_plan().unwrap().is_none());
+
+    // Legacy backup JSON without "reminders" field still imports cleanly.
+    let mut val: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    val.as_object_mut().unwrap().remove("reminders");
+    let legacy_snap = BackupSnapshot::import_json(&serde_json::to_string(&val).unwrap()).unwrap();
+    assert_eq!(legacy_snap.reminders, ReminderSettings::default());
+
+    #[cfg(feature = "sqlite")]
+    {
+        use kanji_core::storage::sqlite::SqliteUserStore;
+        let mut sq = SqliteUserStore::open_in_memory().unwrap();
+        sq.save_plan(&plan).unwrap();
+        sq.save_reminders(&settings).unwrap();
+        assert_eq!(sq.load_reminders().unwrap(), settings);
+        assert_eq!(sq.load_plan().unwrap().unwrap().target_date, plan.target_date);
+        let sq_json = sq.export_backup().unwrap().export_json().unwrap();
+        let mut sq2 = SqliteUserStore::open_in_memory().unwrap();
+        sq2.import_backup(&BackupSnapshot::import_json(&sq_json).unwrap())
+            .unwrap();
+        assert_eq!(sq2.load_reminders().unwrap(), settings);
+        sq2.clear_plan().unwrap();
+        assert!(sq2.load_plan().unwrap().is_none());
+    }
+}
+
+#[test]
+fn word_of_day_pool_real_corpus_all_levels_and_4h_rotation() {
+    use chrono::TimeZone;
+    use kanji_core::{
+        active_unlocked_level, build_word_of_day_pool, pick_word_for_time, rotation_slot_4h,
+        ProgressSnapshot,
+    };
+
+    let (manifest, _) = load_all_items();
+    let now = Utc.with_ymd_and_hms(2026, 12, 30, 12, 0, 0).unwrap();
+    let empty = ProgressSnapshot::default();
+    assert_eq!(active_unlocked_level(&manifest, &empty, now), JlptLevel::N5);
+
+    let pool = build_word_of_day_pool(&manifest, &empty, now, 240);
+    assert_eq!(pool.active_level, JlptLevel::N5);
+    assert_eq!(pool.rotation_hours, 4);
+    assert!(pool.words.len() >= 100 && pool.words.len() <= 240);
+    for w in &pool.words {
+        assert_eq!(w.level, JlptLevel::N5);
+        assert!(!w.word.is_empty());
+        assert!(!w.kana.is_empty());
+        assert!(!w.romaji.is_empty() && w.romaji.is_ascii());
+        assert!(!w.english.is_empty());
+    }
+
+    // Same 4-hour block -> same word; +4 hours -> next word.
+    let same_slot = now + Duration::hours(3);
+    let next_slot = now + Duration::hours(4);
+    assert_eq!(rotation_slot_4h(now), rotation_slot_4h(same_slot));
+    assert_eq!(rotation_slot_4h(now) + 1, rotation_slot_4h(next_slot));
+    let w0 = pick_word_for_time(&pool.words, now, 0).unwrap();
+    let w_same = pick_word_for_time(&pool.words, same_slot, 0).unwrap();
+    let w_next = pick_word_for_time(&pool.words, next_slot, 0).unwrap();
+    let w_manual = pick_word_for_time(&pool.words, now, 1).unwrap();
+    assert_eq!(w0, w_same);
+    assert_ne!(w0.item_id, w_next.item_id);
+    assert_eq!(w_next, w_manual);
+
+    // Every JLPT tier produces a clean word pool when unlocked.
+    let mut all_retained = ProgressSnapshot::default();
+    for lvl in JlptLevel::ALL {
+        let lvl_pool = build_word_of_day_pool(&manifest, &all_retained, now, 50);
+        assert_eq!(lvl_pool.active_level, lvl);
+        assert!(!lvl_pool.words.is_empty());
+        for w in &lvl_pool.words {
+            assert_eq!(w.level, lvl);
+            assert!(!w.kana.is_empty() && !w.romaji.is_empty() && !w.english.is_empty());
+        }
+        for e in manifest.entries_in_level(lvl) {
+            let mut tracks = vec![e.primary_track()];
+            if e.has_writing_track() {
+                tracks.push(SkillTrack::Writing);
+            }
+            for track in tracks {
+                all_retained.cards.insert(
+                    CardKey::new(e.id, track),
+                    CardProgress {
+                        key: CardKey::new(e.id, track),
+                        learned_at: now - Duration::days(30),
+                        fsrs_state: Some(FsrsMemory {
+                            stability: 20.0,
+                            difficulty: 4.0,
+                        }),
+                        due_at: now + Duration::days(15),
+                        reps: 4,
+                        lapses: 0,
+                        last_reviewed_at: Some(now - Duration::days(2)),
+                    },
+                );
+            }
+        }
+    }
 }

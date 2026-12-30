@@ -3,6 +3,7 @@ use crate::backup::BackupSnapshot;
 use crate::exam::ExamAttemptRecord;
 use crate::model::{CurriculumStage, ItemId, SkillTrack, ThemeMode};
 use crate::planner::CertificationPlan;
+use crate::reminders::ReminderSettings;
 use crate::srs::{
     CardKey, CardProgress, FsrsMemory, ProgressSnapshot, ReviewLogEntry, ReviewRating,
 };
@@ -135,6 +136,25 @@ impl UserStore for SqliteUserStore {
     fn save_plan(&mut self, plan: &CertificationPlan) -> Result<(), StorageError> {
         let raw = serde_json::to_string(plan)?;
         self.set_kv("certification_plan", &raw)
+    }
+
+    fn clear_plan(&mut self) -> Result<(), StorageError> {
+        self.conn
+            .execute("DELETE FROM kv_meta WHERE key = 'certification_plan'", [])
+            .map_err(|e| StorageError::Backend(e.to_string()))?;
+        Ok(())
+    }
+
+    fn load_reminders(&self) -> Result<ReminderSettings, StorageError> {
+        let Some(raw) = self.get_kv("reminder_settings")? else {
+            return Ok(ReminderSettings::default());
+        };
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    fn save_reminders(&mut self, settings: &ReminderSettings) -> Result<(), StorageError> {
+        let raw = serde_json::to_string(settings)?;
+        self.set_kv("reminder_settings", &raw)
     }
 
     fn load_theme(&self) -> Result<ThemeMode, StorageError> {
@@ -485,6 +505,12 @@ impl UserStore for SqliteUserStore {
         tx.execute(
             "INSERT INTO kv_meta (key, value) VALUES ('adaptive_profile', ?1)",
             params![adaptive_raw],
+        )
+        .map_err(|e| StorageError::Backend(e.to_string()))?;
+        let reminders_raw = serde_json::to_string(&backup.reminders)?;
+        tx.execute(
+            "INSERT INTO kv_meta (key, value) VALUES ('reminder_settings', ?1)",
+            params![reminders_raw],
         )
         .map_err(|e| StorageError::Backend(e.to_string()))?;
 

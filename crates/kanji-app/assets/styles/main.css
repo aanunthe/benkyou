@@ -1592,6 +1592,147 @@ textarea:focus-visible {
   }
 }
 
+/* Word of the Day card (matte-black, zero blue hue) */
+.wotd-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 14px 16px;
+  gap: 10px;
+}
+
+.wotd-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+
+.wotd-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wotd-next-btn {
+  appearance: none;
+  min-width: 32px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--cell-bg);
+  color: var(--ink);
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 120ms ease, transform 100ms ease;
+}
+
+.wotd-next-btn:hover {
+  background: var(--cell-hover);
+}
+
+.wotd-next-btn:active {
+  transform: scale(0.95);
+}
+
+.wotd-body {
+  appearance: none;
+  width: 100%;
+  padding: 2px 0 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.wotd-word {
+  font-size: clamp(1.75rem, 4.5vw + 0.5rem, 2.35rem);
+  font-weight: 700;
+  color: var(--target-ink);
+  line-height: 1.18;
+}
+
+.wotd-reading {
+  font-size: 0.92rem;
+  color: var(--ink-muted);
+}
+
+.wotd-meaning {
+  font-size: 0.95rem;
+  color: var(--ink);
+}
+
+.wotd-cta {
+  margin-top: 4px;
+}
+
+/* Settings: Practice reminders & JLPT exam date */
+.reminder-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.time-input,
+.date-input {
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--cell-bg);
+  color: var(--ink);
+  font-size: 0.95rem;
+  color-scheme: dark;
+}
+
+.date-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.day-pills {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.day-pill {
+  appearance: none;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--ink-quiet);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.day-pill.active {
+  background: var(--btn-bg);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .focus-progress-fill,
   .dock-tab,
@@ -1605,7 +1746,9 @@ textarea:focus-visible {
   .example-tab,
   .filter-chip,
   .order-slot.filled,
-  .order-chip {
+  .order-chip,
+  .wotd-next-btn,
+  .day-pill {
     transition: none;
   }
 
@@ -1617,7 +1760,8 @@ textarea:focus-visible {
   .choice-btn:active,
   .char-cell:active,
   .rating-btn:active,
-  .order-chip:active {
+  .order-chip:active,
+  .wotd-next-btn:active {
     transform: none;
   }
 }
