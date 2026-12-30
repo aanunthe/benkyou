@@ -120,33 +120,21 @@ int benkyou_ios_export_json(const char *filename_utf8, const char *json_utf8) {
         NSURL *fileURL = [NSURL fileURLWithPath:path];
 
         dispatch_async(dispatch_get_main_queue(), ^{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
             UIWindow *keyWindow = nil;
-            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-                if (![scene isKindOfClass:[UIWindowScene class]]) {
-                    continue;
-                }
-                UIWindowScene *ws = (UIWindowScene *)scene;
-                if (ws.activationState != UISceneActivationStateForegroundActive) {
-                    continue;
-                }
-                for (UIWindow *win in ws.windows) {
-                    if (win.isKeyWindow) {
-                        keyWindow = win;
-                        break;
-                    }
-                }
-                if (keyWindow != nil) {
-                    break;
-                }
-            }
-            if (keyWindow == nil) {
+            if ([[UIApplication sharedApplication] respondsToSelector:@selector(connectedScenes)]) {
                 for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
                     if (![scene isKindOfClass:[UIWindowScene class]]) {
                         continue;
                     }
                     UIWindowScene *ws = (UIWindowScene *)scene;
+                    if (ws.activationState != UISceneActivationStateForegroundActive) {
+                        continue;
+                    }
                     for (UIWindow *win in ws.windows) {
-                        if (win.rootViewController != nil) {
+                        if (win.isKeyWindow) {
                             keyWindow = win;
                             break;
                         }
@@ -155,6 +143,26 @@ int benkyou_ios_export_json(const char *filename_utf8, const char *json_utf8) {
                         break;
                     }
                 }
+                if (keyWindow == nil) {
+                    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+                        if (![scene isKindOfClass:[UIWindowScene class]]) {
+                            continue;
+                        }
+                        UIWindowScene *ws = (UIWindowScene *)scene;
+                        for (UIWindow *win in ws.windows) {
+                            if (win.rootViewController != nil) {
+                                keyWindow = win;
+                                break;
+                            }
+                        }
+                        if (keyWindow != nil) {
+                            break;
+                        }
+                    }
+                }
+            }
+            if (keyWindow == nil) {
+                keyWindow = [UIApplication sharedApplication].keyWindow;
             }
             UIViewController *topVC = keyWindow.rootViewController;
             while (topVC != nil && topVC.presentedViewController != nil) {
@@ -165,7 +173,7 @@ int benkyou_ios_export_json(const char *filename_utf8, const char *json_utf8) {
             }
 
             UIViewController *presenter = nil;
-            if (@available(iOS 14.0, *)) {
+            if ([UIDocumentPickerViewController instancesRespondToSelector:@selector(initForExportingURLs:asCopy:)]) {
                 UIDocumentPickerViewController *picker =
                     [[UIDocumentPickerViewController alloc] initForExportingURLs:@[fileURL] asCopy:YES];
                 presenter = picker;
@@ -175,11 +183,17 @@ int benkyou_ios_export_json(const char *filename_utf8, const char *json_utf8) {
                 presenter = activity;
             }
             if (presenter.popoverPresentationController != nil) {
+                CGRect bounds = topVC.view.bounds;
                 presenter.popoverPresentationController.sourceView = topVC.view;
-                presenter.popoverPresentationController.sourceRect =
-                    CGRectMake(CGRectGetMidX(topVC.view.bounds), CGRectGetMidY(topVC.view.bounds), 1.0, 1.0);
+                presenter.popoverPresentationController.sourceRect = CGRectMake(
+                    bounds.origin.x + bounds.size.width * 0.5,
+                    bounds.origin.y + bounds.size.height * 0.5,
+                    1.0,
+                    1.0
+                );
             }
             [topVC presentViewController:presenter animated:YES completion:nil];
+#pragma clang diagnostic pop
         });
         return 1;
     }
