@@ -503,7 +503,7 @@ pub fn SettingsView(mut state: AppState) -> Element {
                                 let fetched = platform::fetch_latest_release_json().await;
                                 state.update_check_busy.set(false);
                                 match fetched {
-                                    Some(raw) => match parse_github_release_status(
+                                    Ok(raw) => match parse_github_release_status(
                                         &raw,
                                         env!("CARGO_PKG_VERSION"),
                                         platform::release_platform(),
@@ -534,9 +534,11 @@ pub fn SettingsView(mut state: AppState) -> Element {
                                             )));
                                         }
                                     },
-                                    None => {
+                                    Err(reason) => {
                                         update_notice.set(Some((
-                                            "Could not reach GitHub — check your connection and try again.".into(),
+                                            format!(
+                                                "Could not reach GitHub ({reason}) — check your connection and try again."
+                                            ),
                                             true,
                                         )));
                                     }

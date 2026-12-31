@@ -49,35 +49,6 @@ if (!window.__benkyouBridges) {
     }
   });
 
-  window.__benkyouUpdateReady = false;
-  window.__benkyouUpdateWaiter = null;
-  window.__benkyouDispatchUpdate = () => {
-    if (window.__benkyouUpdateWaiter) {
-      const w = window.__benkyouUpdateWaiter;
-      window.__benkyouUpdateWaiter = null;
-      w(true);
-    } else {
-      window.__benkyouUpdateReady = true;
-    }
-  };
-  window.__benkyouWaitForUpdate = () => new Promise((resolve) => {
-    if (window.__benkyouUpdateReady) {
-      window.__benkyouUpdateReady = false;
-      resolve(true);
-      return;
-    }
-    let settled = false;
-    const finish = (ok) => {
-      if (settled) return;
-      settled = true;
-      window.__benkyouUpdateWaiter = null;
-      clearTimeout(timer);
-      resolve(ok);
-    };
-    const timer = setTimeout(() => finish(false), 8000);
-    window.__benkyouUpdateWaiter = () => finish(true);
-  });
-
   window.__benkyouNativeReady = false;
   window.__benkyouNativeWaiter = null;
   window.__benkyouDispatchNative = () => {
@@ -137,7 +108,7 @@ if (!window.__benkyouBridges) {
         };
         if should_check {
             state.update_check_busy.set(true);
-            if let Some(raw) = platform::fetch_latest_release_json().await {
+            if let Ok(raw) = platform::fetch_latest_release_json().await {
                 if let Ok(Some(info)) = parse_github_release_status(
                     &raw,
                     env!("CARGO_PKG_VERSION"),

@@ -153,12 +153,22 @@ pub fn parse_github_release_status(
     }
 
     let version = tag_name.trim_start_matches(['v', 'V']).to_string();
-    let release_url = root
-        .get("html_url")
-        .and_then(Value::as_str)
+    let tag_release_url = if !tag_name
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '/' | '?' | '#'))
+    {
+        Some(format!(
+            "https://github.com/aanunthe/benkyou/releases/tag/{tag_name}"
+        ))
         .filter(|u| is_allowed_release_url(u))
-        .unwrap_or(GITHUB_RELEASES_PAGE_URL)
-        .to_string();
+    } else {
+        None
+    };
+    let release_url = match root.get("html_url").and_then(Value::as_str) {
+        Some(u) if is_allowed_release_url(u) => u.to_string(),
+        Some(_) => GITHUB_RELEASES_PAGE_URL.to_string(),
+        None => tag_release_url.unwrap_or_else(|| GITHUB_RELEASES_PAGE_URL.to_string()),
+    };
 
     let desired_ext = match platform {
         ReleasePlatform::Android => Some(".apk"),

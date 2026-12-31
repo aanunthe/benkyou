@@ -503,8 +503,8 @@ pub fn set_android_can_go_back(can_go_back: bool) {
 }
 
 #[cfg(target_os = "android")]
-fn trigger_android_update_check() {
-    let _ = with_android_activity(|env, activity| {
+fn trigger_android_update_check() -> bool {
+    with_android_activity(|env, activity| {
         let jurl = env.new_string(kanji_core::GITHUB_LATEST_RELEASE_API).ok()?;
         env.call_method(
             activity,
@@ -514,7 +514,8 @@ fn trigger_android_update_check() {
         )
         .ok()?;
         Some(())
-    });
+    })
+    .is_some()
 }
 
 #[cfg(target_os = "android")]
@@ -539,88 +540,13 @@ fn consume_android_update_result() -> Option<String> {
     })
 }
 
-/// Fetches the latest public GitHub Release JSON via a single read-only GET (zero user data sent).
-pub async fn fetch_latest_release_json() -> Option<String> {
-    #[cfg(target_os = "android")]
-    {
-        // Ensure JS bridge listeners exist even if startup use_future runs before use_effect.
-        let _ = document::eval(
-            r#"
-if (!window.__benkyouWaitForUpdate) {
-  window.__benkyouUpdateReady = false;
-  window.__benkyouUpdateWaiter = null;
-  window.__benkyouDispatchUpdate = () => {
-    if (window.__benkyouUpdateWaiter) {
-      const w = window.__benkyouUpdateWaiter;
-      window.__benkyouUpdateWaiter = null;
-      w(true);
-    } else {
-      window.__benkyouUpdateReady = true;
-    }
-  };
-  window.__benkyouWaitForUpdate = () => new Promise((resolve) => {
-    if (window.__benkyouUpdateReady) {
-      window.__benkyouUpdateReady = false;
-      resolve(true);
-      return;
-    }
-    let settled = false;
-    const finish = (ok) => {
-      if (settled) return;
-      settled = true;
-      window.__benkyouUpdateWaiter = null;
-      clearTimeout(timer);
-      resolve(ok);
-    };
-    const timer = setTimeout(() => finish(false), 8000);
-    window.__benkyouUpdateWaiter = () => finish(true);
-  });
-}
-return true;
-"#,
-        )
-        .await;
-        trigger_android_update_check();
-        let _ = document::eval(
-            "return window.__benkyouWaitForUpdate ? await window.__benkyouWaitForUpdate() : false;",
-        )
-        .await;
-        let raw = consume_android_update_result()?;
-        if raw == "__ERROR__" {
-            None
-        } else {
-            Some(raw)
-        }
-    }
-
-    #[cfg(target_os = "ios")]
-    {
-        let c_url = std::ffi::CString::new(kanji_core::GITHUB_LATEST_RELEASE_API).ok()?;
-        unsafe {
-            benkyou_ios_check_updates(c_url.as_ptr());
-        }
-        for _ in 0..20 {
-            let _ = document::eval("await new Promise((r) => setTimeout(r, 350)); return true;").await;
-            let ptr = unsafe { benkyou_ios_consume_update_result() };
-            if !ptr.is_null() {
-                let raw = unsafe {
-                    let s = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
-                    benkyou_ios_free_string(ptr);
-                    s
-                };
-                return if raw == "__ERROR__" { None } else { Some(raw) };
-            }
-        }
-        None
-    }
-
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        let url_json = serde_json::to_string(kanji_core::GITHUB_LATEST_RELEASE_API).ok()?;
-        let script = format!(
-            r#"
+async fn fetch_latest_release_via_webview() -> Result<String, String> {
+    let url_json = serde_json::to_string(kanji_core::GITHUB_LATEST_RELEASE_API)
+        .map_err(|_| "invalid URL".to_string())?;
+    let script = format!(
+        r#"
 const ctrl = new AbortController();
-const timer = setTimeout(() => ctrl.abort(), 6000);
+const timer = setTimeout(() => ctrl.abort(), 10000);
 try {{
   const res = await fetch({url_json}, {{
     method: "GET",
@@ -628,18 +554,112 @@ try {{
     cache: "no-store",
     signal: ctrl.signal,
   }});
-  if (!res.ok) return null;
-  const text = await res.text();
-  return text.length <= 524288 ? text : null;
-}} catch (_) {{
-  return null;
+  if (!res.ok) return {{ ok: false, err: `HTTP ${{res.status}}` }};
+  const body = await res.text();
+  return body.length <= 524288
+    ? {{ ok: true, body }}
+    : {{ ok: false, err: "response too large" }};
+}} catch (e) {{
+  return {{ ok: false, err: (e && e.name) ? String(e.name) : "fetch failed" }};
 }} finally {{
   clearTimeout(timer);
 }}
 "#
-        );
-        let val = document::eval(&script).await.ok()?;
-        val.as_str().map(str::to_string)
+    );
+    let val = document::eval(&script)
+        .await
+        .map_err(|_| "webview eval failed".to_string())?;
+    if val.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+        val.get("body")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "empty response".to_string())
+    } else {
+        let err = val
+            .get("err")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("fetch failed");
+        Err(err.to_string())
+    }
+}
+
+/// Fetches the latest public GitHub Release JSON via a single read-only GET (zero user data sent).
+pub async fn fetch_latest_release_json() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let mut native_err: Option<String> = None;
+        if trigger_android_update_check() {
+            let mut got_result = false;
+            for _ in 0..80 {
+                let _ = document::eval(
+                    "await new Promise((r) => setTimeout(r, 200)); return true;",
+                )
+                .await;
+                if let Some(raw) = consume_android_update_result() {
+                    got_result = true;
+                    if let Some(err) = raw.strip_prefix("__ERROR__:") {
+                        native_err = Some(err.to_string());
+                        break;
+                    }
+                    if raw == "__ERROR__" {
+                        native_err = Some("native check failed".to_string());
+                        break;
+                    }
+                    return Ok(raw);
+                }
+            }
+            if !got_result {
+                native_err = Some("timeout".to_string());
+            }
+        } else {
+            native_err = Some("JNI unavailable".to_string());
+        }
+
+        match fetch_latest_release_via_webview().await {
+            Ok(body) => Ok(body),
+            Err(web_err) => Err(native_err.unwrap_or(web_err)),
+        }
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        let c_url = std::ffi::CString::new(kanji_core::GITHUB_LATEST_RELEASE_API)
+            .map_err(|_| "invalid URL".to_string())?;
+        unsafe {
+            benkyou_ios_check_updates(c_url.as_ptr());
+        }
+        let mut native_err: Option<String> = None;
+        let mut got_result = false;
+        for _ in 0..35 {
+            let _ = document::eval("await new Promise((r) => setTimeout(r, 250)); return true;")
+                .await;
+            let ptr = unsafe { benkyou_ios_consume_update_result() };
+            if !ptr.is_null() {
+                got_result = true;
+                let raw = unsafe {
+                    let s = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
+                    benkyou_ios_free_string(ptr);
+                    s
+                };
+                if raw == "__ERROR__" {
+                    native_err = Some("native check failed".to_string());
+                    break;
+                }
+                return Ok(raw);
+            }
+        }
+        if !got_result {
+            native_err = Some("timeout".to_string());
+        }
+        match fetch_latest_release_via_webview().await {
+            Ok(body) => Ok(body),
+            Err(web_err) => Err(native_err.unwrap_or(web_err)),
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        fetch_latest_release_via_webview().await
     }
 }
 

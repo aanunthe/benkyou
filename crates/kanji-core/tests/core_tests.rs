@@ -3271,6 +3271,19 @@ fn update_checker_semver_parsing_and_preferences_roundtrip() {
     );
     assert_eq!(safe_info.download_url, safe_info.release_url);
 
+    // Web fallback JSON from github.com/.../releases/latest (no html_url or assets).
+    let web_fallback_json =
+        r#"{"id":504207080,"tag_name":"v0.1.2","update_url":"/aanunthe/benkyou/releases/tag/v0.1.2"}"#;
+    let fallback_info =
+        parse_github_release_status(web_fallback_json, "0.1.1", ReleasePlatform::Android)
+            .unwrap()
+            .expect("web fallback update expected");
+    assert_eq!(
+        fallback_info.release_url,
+        "https://github.com/aanunthe/benkyou/releases/tag/v0.1.2"
+    );
+    assert_eq!(fallback_info.download_url, fallback_info.release_url);
+
     // In-memory and SQLite round-trip + backward-compatible backup import when `preferences` is absent.
     use kanji_core::{BackupSnapshot, InMemoryUserStore, UserStore};
     let custom_prefs = AppPreferences {

@@ -218,6 +218,52 @@ class MainActivity : WryActivity() {
         return true
     }
 
+    private fun fetchReleaseEndpoint(
+        urlStr: String,
+        accept: String,
+        sendApiVersion: Boolean,
+    ): Pair<String?, String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                useCaches = false
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", accept)
+                setRequestProperty("User-Agent", "Benkyou")
+                if (sendApiVersion) {
+                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                }
+            }
+            val code = conn.responseCode
+            if (code != HttpURLConnection.HTTP_OK) {
+                return Pair(null, "HTTP $code")
+            }
+            val maxBytes = 512 * 1024
+            conn.inputStream.use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) {
+                        return Pair(null, "response too large")
+                    }
+                    out.write(buf, 0, n)
+                }
+                Pair(String(out.toByteArray(), Charsets.UTF_8), "")
+            }
+        } catch (e: Exception) {
+            Pair(null, e.javaClass.simpleName.ifEmpty { "network error" })
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     fun checkForUpdatesAsync(apiUrl: String) {
         if (apiUrl != ALLOWED_UPDATE_API_URL) {
             return
@@ -227,54 +273,28 @@ class MainActivity : WryActivity() {
         }
         pendingUpdateResult.set(null)
         val worker = Thread {
-            var result = UPDATE_ERROR_SENTINEL
-            var conn: HttpURLConnection? = null
             try {
-                conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 6_000
-                    readTimeout = 6_000
-                    useCaches = false
-                    instanceFollowRedirects = true
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "Benkyou")
-                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                }
-                val code = conn.responseCode
-                if (code == HttpURLConnection.HTTP_OK) {
-                    val maxBytes = 512 * 1024
-                    conn.inputStream.use { stream ->
-                        val out = ByteArrayOutputStream()
-                        val buf = ByteArray(8192)
-                        var total = 0
-                        var overflow = false
-                        while (true) {
-                            val n = stream.read(buf)
-                            if (n <= 0) break
-                            total += n
-                            if (total > maxBytes) {
-                                overflow = true
-                                break
-                            }
-                            out.write(buf, 0, n)
-                        }
-                        if (!overflow) {
-                            result = String(out.toByteArray(), Charsets.UTF_8)
-                        }
+                val (apiBody, apiErr) = fetchReleaseEndpoint(
+                    ALLOWED_UPDATE_API_URL,
+                    "application/vnd.github+json",
+                    true,
+                )
+                if (apiBody != null) {
+                    pendingUpdateResult.set(apiBody)
+                } else {
+                    val (webBody, webErr) = fetchReleaseEndpoint(
+                        ALLOWED_UPDATE_FALLBACK_URL,
+                        "application/json",
+                        false,
+                    )
+                    if (webBody != null) {
+                        pendingUpdateResult.set(webBody)
+                    } else {
+                        pendingUpdateResult.set("${UPDATE_ERROR_PREFIX}API $apiErr; web $webErr")
                     }
                 }
-            } catch (_: Exception) {
-                result = UPDATE_ERROR_SENTINEL
             } finally {
-                conn?.disconnect()
-                pendingUpdateResult.set(result)
                 updateCheckInFlight.set(false)
-                runOnUiThread {
-                    activeWebView?.evaluateJavascript(
-                        "window.__benkyouDispatchUpdate && window.__benkyouDispatchUpdate();",
-                        null,
-                    )
-                }
             }
         }
         worker.isDaemon = true
@@ -309,8 +329,10 @@ class MainActivity : WryActivity() {
     companion object {
         private const val ALLOWED_UPDATE_API_URL =
             "https://api.github.com/repos/aanunthe/benkyou/releases/latest"
+        private const val ALLOWED_UPDATE_FALLBACK_URL =
+            "https://github.com/aanunthe/benkyou/releases/latest"
         private const val ALLOWED_RELEASE_PREFIX =
             "https://github.com/aanunthe/benkyou/"
-        private const val UPDATE_ERROR_SENTINEL = "__ERROR__"
+        private const val UPDATE_ERROR_PREFIX = "__ERROR__:"
     }
 }
