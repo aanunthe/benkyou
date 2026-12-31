@@ -32,8 +32,8 @@ Download `Benkyou-android.apk` from [GitHub Releases](https://github.com/aanunth
 ### Publishing a Release
 
 ```bash
-git tag v0.1.2
-git push origin v0.1.2
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 That runs `.github/workflows/release.yml` to build and publish `Benkyou-android.apk` and `Benkyou-ios-unsigned.ipa`.
