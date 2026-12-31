@@ -142,8 +142,9 @@ pub use reminders::{
     MAX_REMINDER_SLOTS,
 };
 pub use romaji::{
-    clean_kana_reading, hiragana_to_katakana, kana_to_romaji, katakana_to_hiragana,
-    normalize_reading, reading_matches, reading_matches_any, romaji_to_hiragana,
+    clean_kana_reading, format_kana_breakdown, hiragana_to_katakana, kana_breakdown_for,
+    kana_to_romaji, katakana_to_hiragana, normalize_reading, reading_matches, reading_matches_any,
+    romaji_to_hiragana,
 };
 pub use sentence_order::{build_sentence_order_puzzle, SentenceOrderPuzzle};
 pub use session::{

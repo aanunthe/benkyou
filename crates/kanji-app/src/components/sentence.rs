@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use kanji_core::ContextualSentence;
+use kanji_core::{kana_breakdown_for, ContextualSentence};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct ContextualSentenceViewProps {
@@ -70,23 +70,32 @@ pub fn ContextualSentenceView(props: ContextualSentenceViewProps) -> Element {
             }
 
             if let Some(tok) = selected_tok {
-                div { class: "word-popover",
-                    div { class: "stack-xs", style: "gap: 2px;",
-                        div {
-                            span { class: "jp", lang: "ja", style: "font-weight: 600; font-size: 1.05rem;", "{tok.surface}" }
-                            if let Some(r) = &tok.reading {
-                                span { class: "jp muted caption", lang: "ja", style: "margin-left: 8px;", "{r}" }
+                {
+                    let tok_breakdown =
+                        kana_breakdown_for(&tok.surface, tok.reading.as_deref().unwrap_or(""));
+                    rsx! {
+                        div { class: "word-popover",
+                            div { class: "stack-xs", style: "gap: 2px;",
+                                div {
+                                    span { class: "jp", lang: "ja", style: "font-weight: 600; font-size: 1.05rem;", "{tok.surface}" }
+                                    if let Some(r) = &tok.reading {
+                                        span { class: "jp muted caption", lang: "ja", style: "margin-left: 8px;", "{r}" }
+                                    }
+                                }
+                                if !tok_breakdown.is_empty() {
+                                    div { class: "caption quiet jp", lang: "ja", "{tok_breakdown}" }
+                                }
+                                if let Some(g) = &tok.gloss {
+                                    div { class: "caption muted", "{g}" }
+                                }
+                            }
+                            button {
+                                r#type: "button",
+                                class: "btn-text",
+                                onclick: move |_| selected_idx.set(None),
+                                "Close"
                             }
                         }
-                        if let Some(g) = &tok.gloss {
-                            div { class: "caption muted", "{g}" }
-                        }
-                    }
-                    button {
-                        r#type: "button",
-                        class: "btn-text",
-                        onclick: move |_| selected_idx.set(None),
-                        "Close"
                     }
                 }
             } else if !props.reveal_target && tokens.iter().any(|t| !t.is_target && t.gloss.is_some()) {

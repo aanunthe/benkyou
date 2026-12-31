@@ -4,8 +4,8 @@ use crate::state::{AppRoute, AppState};
 use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
-    evaluate_stroke, normalize_reading, ItemId, ItemKind, JlptLevel, SessionCardKind, SkillTrack,
-    StudyItem, WritingScaffold,
+    evaluate_stroke, kana_breakdown_for, normalize_reading, ItemId, ItemKind, JlptLevel,
+    SessionCardKind, SkillTrack, StudyItem, WritingScaffold,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -404,9 +404,24 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                                     sentence: sent.clone(),
                                     reveal_target: true,
                                 }
-                                div { class: "body-sm muted", style: "text-align: center;",
-                                    span { class: "jp", lang: "ja", style: "font-weight: 600; color: var(--ink);", "{sent.target_reading}" }
-                                    "  {sent.en_text}"
+                                {
+                                    let target_surface = sent
+                                        .tokens
+                                        .iter()
+                                        .find(|t| t.is_target)
+                                        .map(|t| t.surface.as_str())
+                                        .unwrap_or(&sent.jp_text);
+                                    let kana_parts =
+                                        kana_breakdown_for(target_surface, &sent.target_reading);
+                                    rsx! {
+                                        div { class: "body-sm muted", style: "text-align: center;",
+                                            span { class: "jp", lang: "ja", style: "font-weight: 600; color: var(--ink);", "{sent.target_reading}" }
+                                            "  {sent.en_text}"
+                                        }
+                                        if !kana_parts.is_empty() {
+                                            div { class: "caption quiet jp", lang: "ja", style: "text-align: center;", "{kana_parts}" }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -492,6 +507,19 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                                         "{item.onyomi.join(\", \")}"
                                     }
                                 }
+                                if matches!(item.kind, ItemKind::KanaDrill | ItemKind::Vocab) {
+                                    {
+                                        let header_kana_parts =
+                                            kana_breakdown_for(&item.literal, &item.primary_reading());
+                                        if !header_kana_parts.is_empty() {
+                                            rsx! {
+                                                div { class: "caption muted jp", lang: "ja", "{header_kana_parts}" }
+                                            }
+                                        } else {
+                                            rsx! {}
+                                        }
+                                    }
+                                }
                                 if let Some(rad_line) = kanji_core::format_radical_summary(
                                     item.radical_number,
                                     item.radical.as_deref(),
@@ -546,9 +574,24 @@ pub fn LearnView(mut state: AppState, item_id: ItemId, in_session: bool) -> Elem
                                 sentence: sent.clone(),
                                 reveal_target: true,
                             }
-                            div { class: "body-sm muted", style: "text-align: center;",
-                                span { class: "jp", lang: "ja", style: "font-weight: 600; color: var(--ink);", "{sent.target_reading}" }
-                                "  {sent.en_text}"
+                            {
+                                let target_surface = sent
+                                    .tokens
+                                    .iter()
+                                    .find(|t| t.is_target)
+                                    .map(|t| t.surface.as_str())
+                                    .unwrap_or(&sent.jp_text);
+                                let kana_parts =
+                                    kana_breakdown_for(target_surface, &sent.target_reading);
+                                rsx! {
+                                    div { class: "body-sm muted", style: "text-align: center;",
+                                        span { class: "jp", lang: "ja", style: "font-weight: 600; color: var(--ink);", "{sent.target_reading}" }
+                                        "  {sent.en_text}"
+                                    }
+                                    if !kana_parts.is_empty() {
+                                        div { class: "caption quiet jp", lang: "ja", style: "text-align: center;", "{kana_parts}" }
+                                    }
+                                }
                             }
                         }
                     }

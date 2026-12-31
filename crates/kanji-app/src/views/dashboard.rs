@@ -4,8 +4,8 @@ use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::{
     build_adaptive_session, build_intensive_drill, build_weak_spot_gauntlet,
-    build_word_of_day_pool, pick_word_for_time, summarize_all_levels, CardKey, DailySessionPlan,
-    ItemId, JlptLevel, SessionCardKind, SkillTrack, GATE_THRESHOLD,
+    build_word_of_day_pool, kana_breakdown_for, pick_word_for_time, summarize_all_levels, CardKey,
+    DailySessionPlan, ItemId, JlptLevel, SessionCardKind, SkillTrack, GATE_THRESHOLD,
 };
 
 fn launch_session(mut state: AppState, session: DailySessionPlan, fallback_level: JlptLevel) {
@@ -239,6 +239,16 @@ pub fn DashboardView(mut state: AppState) -> Element {
                             div { class: "wotd-reading",
                                 span { class: "jp", lang: "ja", "{word.kana}" }
                                 span { class: "muted", " · {word.romaji}" }
+                            }
+                            {
+                                let wotd_breakdown = kana_breakdown_for(&word.word, &word.kana);
+                                if !wotd_breakdown.is_empty() {
+                                    rsx! {
+                                        div { class: "caption quiet jp", lang: "ja", "{wotd_breakdown}" }
+                                    }
+                                } else {
+                                    rsx! {}
+                                }
                             }
                             div { class: "wotd-meaning", "{word.english}" }
                             div { class: "wotd-cta caption quiet",

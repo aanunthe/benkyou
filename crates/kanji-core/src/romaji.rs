@@ -467,6 +467,101 @@ pub fn kana_to_romaji(input: &str) -> String {
     out
 }
 
+fn is_kana_unit_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | 'ー' | '゛' | '゜'
+    )
+}
+
+fn to_hira_char(c: char) -> char {
+    let cp = c as u32;
+    if (0x30A1..=0x30F6).contains(&cp) {
+        char::from_u32(cp - 0x60).unwrap_or(c)
+    } else {
+        c
+    }
+}
+
+/// Breaks kana into labeled phonetic units (e.g. `あ(a) · さ(sa)`, `シ(shi) · ー(long) · ツ(tsu)`),
+/// preserving the original Hiragana or Katakana script and skipping non-kana characters.
+pub fn format_kana_breakdown(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut parts = Vec::new();
+    let mut i = 0usize;
+
+    while i < chars.len() {
+        let c = chars[i];
+        if !is_kana_unit_char(c) {
+            i += 1;
+            continue;
+        }
+        match c {
+            'っ' | 'ッ' => {
+                parts.push(format!("{c}(pause)"));
+                i += 1;
+            }
+            'ー' => {
+                parts.push("ー(long)".to_string());
+                i += 1;
+            }
+            '゛' => {
+                parts.push("゛(dakuten)".to_string());
+                i += 1;
+            }
+            '゜' => {
+                parts.push("゜(handakuten)".to_string());
+                i += 1;
+            }
+            'ん' | 'ン' => {
+                parts.push(format!("{c}(n)"));
+                i += 1;
+            }
+            'を' | 'ヲ' => {
+                parts.push(format!("{c}(wo)"));
+                i += 1;
+            }
+            _ => {
+                if let Some(&next) = chars.get(i + 1) {
+                    if is_kana_unit_char(next) {
+                        if let Some(rom) = kana_digraph(to_hira_char(c), to_hira_char(next)) {
+                            parts.push(format!("{c}{next}({rom})"));
+                            i += 2;
+                            continue;
+                        }
+                    }
+                }
+                if let Some(rom) = kana_monograph(to_hira_char(c)) {
+                    parts.push(format!("{c}({rom})"));
+                }
+                i += 1;
+            }
+        }
+    }
+
+    parts.join(" · ")
+}
+
+/// Formats a per-character kana breakdown, preserving Katakana `surface` when pure kana
+/// and otherwise breaking down the first entry of `reading`.
+pub fn kana_breakdown_for(surface: &str, reading: &str) -> String {
+    let trimmed = surface.trim();
+    let is_pure_kana = !trimmed.is_empty()
+        && trimmed.chars().any(is_kana_unit_char)
+        && trimmed
+            .chars()
+            .all(|c| is_kana_unit_char(c) || matches!(c, ' ' | '\u{3000}' | '・' | '.' | '-'));
+    if is_pure_kana {
+        return format_kana_breakdown(trimmed);
+    }
+    let first_reading = reading
+        .split(['、', ',', ';', '/'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    format_kana_breakdown(first_reading)
+}
+
 fn kana_digraph(a: char, b: char) -> Option<&'static str> {
     let s = match (a, b) {
         ('き', 'ゃ') => "kya",

@@ -3407,3 +3407,43 @@ fn exam_goal_changes_pace_by_date_level_and_novice_throttle() {
     assert_eq!(s_past.quota.new_items_target, s_none.quota.new_items_target);
     assert_eq!(s_past.cards.len(), s_none.cards.len());
 }
+
+#[test]
+fn kana_breakdown_covers_hiragana_katakana_digraphs_and_marks() {
+    use kanji_core::{format_kana_breakdown, kana_breakdown_for};
+
+    assert_eq!(format_kana_breakdown("あさ"), "あ(a) · さ(sa)");
+    assert_eq!(
+        kana_breakdown_for("アイス", "あいす"),
+        "ア(a) · イ(i) · ス(su)"
+    );
+    assert_eq!(
+        kana_breakdown_for("学校", "がっこう"),
+        "が(ga) · っ(pause) · こ(ko) · う(u)"
+    );
+    assert_eq!(kana_breakdown_for("水", "みず, すい"), "み(mi) · ず(zu)");
+    assert_eq!(format_kana_breakdown("きゃく"), "きゃ(kya) · く(ku)");
+    assert_eq!(
+        format_kana_breakdown("シーツ"),
+        "シ(shi) · ー(long) · ツ(tsu)"
+    );
+    assert_eq!(
+        format_kana_breakdown("パーティー"),
+        "パ(pa) · ー(long) · ティ(ti) · ー(long)"
+    );
+    assert_eq!(
+        format_kana_breakdown("ファッション"),
+        "ファ(fa) · ッ(pause) · ショ(sho) · ン(n)"
+    );
+    assert_eq!(
+        format_kana_breakdown("みずをのむ"),
+        "み(mi) · ず(zu) · を(wo) · の(no) · む(mu)"
+    );
+    assert_eq!(
+        format_kana_breakdown("ガ・ザ・ダ・バ"),
+        "ガ(ga) · ザ(za) · ダ(da) · バ(ba)"
+    );
+    assert_eq!(format_kana_breakdown("゛"), "゛(dakuten)");
+    assert_eq!(format_kana_breakdown("゜"), "゜(handakuten)");
+    assert_eq!(kana_breakdown_for("school", ""), "");
+}

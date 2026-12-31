@@ -5,10 +5,10 @@ use chrono::Utc;
 use dioxus::prelude::*;
 use kanji_core::srs::format_interval_days;
 use kanji_core::{
-    build_peer_distractors, build_sentence_order_puzzle, evaluate_stroke, match_prompt_cues,
-    meaning_to_reading_cue, reading_matches, reading_matches_any, romaji_to_hiragana,
-    writing_prompt_cues, CardKey, CardProgress, ItemId, ItemKind, RecallAngle, ReviewRating,
-    SessionCardKind, SkillTrack, SrsEngine, WritingScaffold,
+    build_peer_distractors, build_sentence_order_puzzle, evaluate_stroke, kana_breakdown_for,
+    match_prompt_cues, meaning_to_reading_cue, reading_matches, reading_matches_any,
+    romaji_to_hiragana, writing_prompt_cues, CardKey, CardProgress, ItemId, ItemKind, RecallAngle,
+    ReviewRating, SessionCardKind, SkillTrack, SrsEngine, WritingScaffold,
 };
 
 #[component]
@@ -687,6 +687,7 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                     let kun_line = item.kunyomi.join(", ");
                     let on_line = item.onyomi.join(", ");
                     let preview_kana = romaji_to_hiragana(&reading_input.read());
+                    let kana_parts = kana_breakdown_for(&item.literal, &expected_reading);
                     let is_rev = *revealed.read();
                     let example = item.sentences.first().cloned();
                     let suggested = match *check_status.read() {
@@ -763,6 +764,9 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                         if valid_readings.len() <= 1 {
                                             span { class: "jp muted", lang: "ja", "{expected_reading}" }
                                         }
+                                    }
+                                    if !kana_parts.is_empty() {
+                                        div { class: "caption muted jp", lang: "ja", "{kana_parts}" }
                                     }
                                     if valid_readings.len() > 1 {
                                         if !kun_line.is_empty() {
@@ -878,9 +882,26 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                     }
                                 }
                                 if let Some(sent) = item.sentences.first() {
-                                    div { class: "stack-xs",
-                                        div { class: "sentence-block jp", lang: "ja", "{sent.jp_text}" }
-                                        div { class: "body-sm muted", style: "text-align: center;", "{sent.en_text}" }
+                                    {
+                                        let target_surface = sent
+                                            .tokens
+                                            .iter()
+                                            .find(|t| t.is_target)
+                                            .map(|t| t.surface.as_str())
+                                            .unwrap_or(&sent.jp_text);
+                                        let kana_parts = kana_breakdown_for(
+                                            target_surface,
+                                            &sent.target_reading,
+                                        );
+                                        rsx! {
+                                            div { class: "stack-xs",
+                                                div { class: "sentence-block jp", lang: "ja", "{sent.jp_text}" }
+                                                if !kana_parts.is_empty() {
+                                                    div { class: "caption muted jp", lang: "ja", style: "text-align: center;", "{kana_parts}" }
+                                                }
+                                                div { class: "body-sm muted", style: "text-align: center;", "{sent.en_text}" }
+                                            }
+                                        }
                                     }
                                 }
                                 if let Some(note) = item
@@ -919,6 +940,11 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                     let kun_line = item.kunyomi.join(", ");
                     let on_line = item.onyomi.join(", ");
                     let preview_kana = romaji_to_hiragana(&reading_input.read());
+                    let target_surface = sentence
+                        .as_ref()
+                        .and_then(|s| s.tokens.iter().find(|t| t.is_target).map(|t| t.surface.as_str()))
+                        .unwrap_or(&item.literal);
+                    let kana_parts = kana_breakdown_for(target_surface, &expected_reading);
                     let exp_for_submit = expected_reading.clone();
                     let is_rev = *revealed.read();
                     let is_alt_valid = !matches!(*check_status.read(), Some(true))
@@ -1000,6 +1026,9 @@ pub fn PracticeView(mut state: AppState, single_item: Option<(ItemId, SkillTrack
                                             "{expected_reading}"
                                         }
                                         span { class: "body-sm muted", "{item.primary_meaning()}" }
+                                    }
+                                    if !kana_parts.is_empty() {
+                                        div { class: "caption muted jp", lang: "ja", "{kana_parts}" }
                                     }
                                     if let Some(sent) = sentence {
                                         div { class: "body-sm muted", "{sent.en_text}" }
